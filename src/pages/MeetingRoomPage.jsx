@@ -1,0 +1,716 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
+import {
+  FileText,
+  UserCheck,
+  Shield,
+  Upload,
+  Trash2,
+  QrCode,
+  Lock,
+  FileDown,
+  FileSpreadsheet,
+  Mail,
+  Monitor,
+  Edit3,
+  CheckCircle2,
+  Globe,
+  Video,
+  Copy,
+  Calendar,
+  MapPin,
+  User,
+  Users,
+  Plus,
+  X,
+} from 'lucide-react';
+import { db } from '../services/firebase';
+import { apiRequest } from '../services/apiClient';
+import { exportAttendanceDocx } from '../services/docxExporter';
+import { exportAttendanceExcel } from '../services/excelExporter';
+import { useAuth } from '../contexts/AuthContext';
+import { useSettings } from '../contexts/SettingsContext';
+import { formatDateVn, formatTimestampVn } from '../utils/dateUtils';
+import DocumentViewer from '../components/DocumentViewer';
+import QrScannerModal from '../components/QrScannerModal';
+import InvitationExportModal from '../components/InvitationExportModal';
+
+export default function MeetingRoomPage() {
+  const { id: meetingId } = useParams();
+  const { profile, isLeaderOrAdmin, isOffice, isUnitUser } = useAuth();
+  const { settings } = useSettings();
+
+  const [tab, setTab] = useState('docs');
+  const [meeting, setMeeting] = useState(null);
+  const [meetingPin, setMeetingPin] = useState('');
+  const [documents, setDocuments] = useState([]);
+  const [selectedDoc, setSelectedDoc] = useState(null);
+  const [attendanceList, setAttendanceList] = useState([]);
+  const [myAttendance, setMyAttendance] = useState(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  // Modal upload gọn
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadLevel, setUploadLevel] = useState('public_meeting');
+  const [uploadFile, setUploadFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+
+  // Điểm danh nội bộ
+  const [participationMode, setParticipationMode] = useState('official');
+  const [proxyForName, setProxyForName] = useState('');
+  const [checkInChannel, setCheckInChannel] = useState('in_person_qr');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  const canManage = Boolean(
+    meeting &&
+      (isLeaderOrAdmin ||
+        (profile?.role === 'office_staff' && meeting.sourceType === 'ubnd_weekly') ||
+        (isUnitUser &&
+          meeting.sourceType === 'unit_booking' &&
+          meeting.ownerUnitId === profile?.unitId &&
+          (meeting.bookingStatus === 'approved' || meeting.bookingStatus === 'relocated')))
+  );
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const mSnap = await getDoc(doc(db, 'meetings', meetingId));
+      if (!mSnap.exists()) {
+        setError('Không tìm thấy cuộc họp.');
+        setLoading(false);
+        return;
+      }
+      const mData = { id: mSnap.id, ...mSnap.data() };
+      setMeeting(mData);
+      setCheckInChannel(mData.meetingFormat === 'online' ? 'online_direct' : 'in_person_qr');
+
+      try {
+        const docsSnap = await getDocs(
+          query(collection(db, 'meetings', meetingId, 'documents'), orderBy('uploadedAt', 'desc'))
+        );
+        const docList = docsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setDocuments(docList);
+        if (docList.length > 0 && !selectedDoc) setSelectedDoc(docList[0]);
+      } catch {
+        setDocuments([]);
+      }
+
+      try {
+        const secSnap = await getDoc(doc(db, 'meeting_secrets', meetingId));
+        if (secSnap.exists()) setMeetingPin(secSnap.data().pinCode || '');
+      } catch {
+        // ignore
+      }
+
+      if (profile?.uid) {
+        try {
+          const mySnap = await getDoc(doc(db, 'meetings', meetingId, 'attendance', `uid_${profile.uid}`));
+          setMyAttendance(mySnap.exists() ? mySnap.data() : null);
+        } catch {
+          setMyAttendance(null);
+        }
+      }
+
+      const isMgr =
+        isLeaderOrAdmin ||
+        (profile?.role === 'office_staff' && mData.sourceType === 'ubnd_weekly') ||
+        (isUnitUser &&
+          mData.sourceType === 'unit_booking' &&
+          mData.ownerUnitId === profile?.unitId &&
+          (mData.bookingStatus === 'approved' || mData.bookingStatus === 'relocated'));
+
+      if (isMgr) {
+        try {
+          const attSnap = await getDocs(
+            query(collection(db, 'meetings', meetingId, 'attendance'), orderBy('checkedInAt', 'asc'))
+          );
+          setAttendanceList(attSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        } catch {
+          setAttendanceList([]);
+        }
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [meetingId, profile, isLeaderOrAdmin, isUnitUser]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const handleUploadDoc = async (e) => {
+    e.preventDefault();
+    if (!uploadFile || !uploadTitle.trim()) return;
+    if (uploadLevel === 'internal_only' && uploadFile.size > 4.2 * 1024 * 1024) {
+      setError('Tài liệu nội bộ tối đa 4MB.');
+      return;
+    }
+
+    setUploading(true);
+    setError('');
+    setSuccess('');
+    try {
+      const initRes = await apiRequest('/api/drive/init-upload', {
+        method: 'POST',
+        body: {
+          meetingId,
+          fileName: uploadFile.name,
+          mimeType: uploadFile.type || 'application/pdf',
+          sizeBytes: uploadFile.size,
+        },
+      });
+
+      const putRes = await fetch(initRes.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': uploadFile.type || 'application/octet-stream' },
+        body: uploadFile,
+      });
+      if (!putRes.ok) throw new Error(`Upload lỗi (HTTP ${putRes.status})`);
+      const driveFile = await putRes.json();
+
+      await apiRequest('/api/drive/finalize-upload', {
+        method: 'POST',
+        body: {
+          action: 'finalize',
+          meetingId,
+          driveFileId: driveFile.id,
+          title: uploadTitle.trim(),
+          fileName: uploadFile.name,
+          mimeType: uploadFile.type || 'application/pdf',
+          sizeBytes: uploadFile.size,
+          securityLevel: uploadLevel,
+        },
+      });
+
+      setUploadTitle('');
+      setUploadFile(null);
+      setUploadOpen(false);
+      setSuccess('Đã tải tài liệu lên Drive.');
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteDoc = async (d) => {
+    if (!window.confirm(`Xóa "${d.title}"?`)) return;
+    try {
+      await apiRequest('/api/drive/finalize-upload', {
+        method: 'POST',
+        body: { action: 'delete', meetingId, docId: d.id },
+      });
+      if (selectedDoc?.id === d.id) setSelectedDoc(null);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const executeInternalCheckIn = async (qrPayload = '') => {
+    setCheckingIn(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await apiRequest('/api/attendance/check-in', {
+        method: 'POST',
+        body: {
+          meetingId,
+          mode: 'internal',
+          qrPayload,
+          checkInChannel,
+          participationMode,
+          proxyForName: participationMode === 'proxy' ? proxyForName : '',
+        },
+      });
+      setSuccess(res.message || 'Điểm danh thành công!');
+      setQrOpen(false);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCheckingIn(false);
+    }
+  };
+
+  const handleInternalCheckInClick = () => {
+    setError('');
+    if (participationMode === 'proxy' && !proxyForName.trim()) {
+      setError('Vui lòng nhập tên người được dự thay.');
+      return;
+    }
+    if (checkInChannel === 'in_person_qr') setQrOpen(true);
+    else executeInternalCheckIn('');
+  };
+
+  const handleEditAttendance = async (rec) => {
+    const newUnit = window.prompt('Sửa Đơn vị:', rec.unitName);
+    if (newUnit === null) return;
+    const reason = window.prompt('Lý do hiệu chỉnh (ghi Audit Log):', 'Hiệu chỉnh thông tin');
+    if (!reason?.trim()) return;
+    try {
+      await apiRequest('/api/attendance/manage', {
+        method: 'POST',
+        body: { action: 'edit', meetingId, recordId: rec.recordId || rec.id, updates: { unitName: newUnit }, reason },
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleDeleteAttendance = async (rec) => {
+    const reason = window.prompt(`Lý do xóa lượt điểm danh của "${rec.fullName}":`, 'Điểm danh nhầm');
+    if (!reason?.trim()) return;
+    try {
+      await apiRequest('/api/attendance/manage', {
+        method: 'POST',
+        body: { action: 'delete', meetingId, recordId: rec.recordId || rec.id, reason },
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleLockAttendance = async () => {
+    if (!window.confirm('Xác nhận chốt sổ điểm danh?')) return;
+    try {
+      await apiRequest('/api/attendance/manage', {
+        method: 'POST',
+        body: { action: 'lock', meetingId, reason: 'Chốt sổ điểm danh' },
+      });
+      setSuccess('Đã chốt sổ điểm danh.');
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleCloseMeeting = async () => {
+    if (!window.confirm('Đóng cuộc họp & tự động thu hồi toàn bộ liên kết Tài liệu thường trên Google Drive?')) return;
+    try {
+      const res = await apiRequest('/api/meetings/close', {
+        method: 'POST',
+        body: { meetingId, reason: 'Kết thúc cuộc họp' },
+      });
+      setSuccess(`Đã đóng họp & thu hồi ${res.revokedCount} liên kết Drive.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  if (loading) return <div className="p-8 text-center text-xs text-slate-400">Đang tải...</div>;
+  if (!meeting) return <div className="p-8 text-center text-sm text-red-600">{error}</div>;
+
+  const isClosed = meeting.paperless?.status === 'closed';
+  const isAttLocked = Boolean(meeting.paperless?.attendanceLocked);
+  const portalUrl = `${import.meta.env.VITE_APP_BASE_URL || window.location.origin}/portal/${meeting.id}`;
+
+  return (
+    <div className="space-y-4">
+      {/* Header thẻ cuộc họp gọn */}
+      <div className="card p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-2 min-w-0">
+            <h1 className="text-lg font-extrabold text-slate-900 sm:text-xl">{meeting.title}</h1>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <span className="inline-flex items-center gap-1 rounded-full bg-gov-50 px-3 py-1 text-gov-800">
+                <Calendar className="h-3.5 w-3.5" /> {formatDateVn(meeting.date)} • {meeting.startTimeLabel}–{meeting.endTimeLabel}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-slate-700">
+                {meeting.meetingFormat === 'online' ? <Video className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}
+                {meeting.locationName}
+              </span>
+              {meeting.chairName && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-slate-700">
+                  <User className="h-3.5 w-3.5" /> {meeting.chairShortTitle} {meeting.chairName}
+                </span>
+              )}
+              <span
+                className={`rounded-full px-3 py-1 ${
+                  isClosed ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {isClosed ? 'Đã đóng' : 'Đang mở'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {isOffice && meeting.sourceType === 'ubnd_weekly' && (
+              <button onClick={() => setInviteOpen(true)} className="btn-secondary py-2 text-xs">
+                <Mail className="h-4 w-4" /> Giấy mời
+              </button>
+            )}
+            {canManage && !isClosed && (
+              <Link to={`/meetings/${meeting.id}/kiosk`} target="_blank" className="btn-primary py-2 text-xs">
+                <Monitor className="h-4 w-4" /> Chiếu QR 30s
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* 3 Tab chính lớn, dễ bấm */}
+        <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+          {[
+            { id: 'docs', label: `Tài liệu (${documents.length})`, icon: FileText },
+            { id: 'attendance', label: `Điểm danh${canManage ? ` (${attendanceList.length})` : ''}`, icon: UserCheck },
+            ...(canManage ? [{ id: 'control', label: 'PIN & Đóng họp', icon: Shield }] : []),
+          ].map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  tab === t.id ? 'bg-gov-700 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                <Icon className="h-4 w-4" /> {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {error && <div className="rounded-xl bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">{error}</div>}
+      {success && <div className="rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">{success}</div>}
+
+      {/* TAB 1: TÀI LIỆU HỌP */}
+      {tab === 'docs' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="space-y-2.5 lg:col-span-4">
+            {canManage && !isClosed && (
+              <button onClick={() => setUploadOpen(true)} className="btn-primary w-full py-2.5 text-xs">
+                <Plus className="h-4 w-4" /> Tải tài liệu mới
+              </button>
+            )}
+
+            {documents.length === 0 && (
+              <div className="card p-6 text-center text-xs text-slate-400">Chưa có tài liệu nào.</div>
+            )}
+
+            {documents.map((d) => {
+              const active = selectedDoc?.id === d.id;
+              return (
+                <div
+                  key={d.id}
+                  onClick={() => setSelectedDoc(d)}
+                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3.5 transition ${
+                    active ? 'border-gov-600 bg-gov-50 shadow-sm' : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                        d.securityLevel === 'internal_only' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
+                      }`}
+                    >
+                      {d.securityLevel === 'internal_only' ? <Lock className="h-4 w-4" /> : <Globe className="h-4 w-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-slate-900">{d.title}</div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <span>{d.securityLevel === 'internal_only' ? 'Nội bộ' : 'Thường'}</span>
+                        {d.driveShareStatus === 'revoked' && (
+                          <span className="font-semibold text-red-600">• Đã thu hồi</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  {canManage && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteDoc(d);
+                      }}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="lg:col-span-8">
+            <DocumentViewer meetingId={meetingId} document={selectedDoc} />
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: ĐIỂM DANH */}
+      {tab === 'attendance' && (
+        <div className="space-y-4">
+          <div className="card p-5">
+            {myAttendance ? (
+              <div className="flex items-center gap-3 text-emerald-800">
+                <CheckCircle2 className="h-8 w-8 shrink-0 text-emerald-600" />
+                <div>
+                  <div className="text-sm font-extrabold">Bạn đã điểm danh thành công</div>
+                  <div className="text-xs text-emerald-700">
+                    {myAttendance.participationMode === 'proxy'
+                      ? `Dự thay: ${myAttendance.proxyForName}`
+                      : 'Tham dự chính thức'}{' '}
+                    • {formatTimestampVn(myAttendance.checkedInAt)}
+                  </div>
+                </div>
+              </div>
+            ) : isClosed || isAttLocked ? (
+              <div className="text-center text-xs font-semibold text-slate-500 py-2">
+                Sổ điểm danh đã khóa.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'official', label: 'Chính thức', icon: User },
+                    { id: 'proxy', label: 'Dự thay', icon: Users },
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setParticipationMode(opt.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold ${
+                          participationMode === opt.id
+                            ? 'border-gov-600 bg-gov-50 text-gov-800'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" /> {opt.label}
+                      </button>
+                    );
+                  })}
+
+                  {participationMode === 'proxy' && (
+                    <input
+                      className="input-field w-56 py-2 text-xs"
+                      placeholder="Tên đồng chí dự thay *"
+                      value={proxyForName}
+                      onChange={(e) => setProxyForName(e.target.value)}
+                    />
+                  )}
+                </div>
+
+                <button disabled={checkingIn} onClick={handleInternalCheckInClick} className="btn-primary text-xs">
+                  {checkInChannel === 'in_person_qr' ? (
+                    <>
+                      <QrCode className="h-4 w-4" /> Quét QR 30s
+                    </>
+                  ) : (
+                    <>
+                      <UserCheck className="h-4 w-4" /> Điểm danh ngay
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {canManage && (
+            <div className="space-y-3">
+              {/* 3 thẻ đếm nhanh sỹ số */}
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className="card p-3">
+                  <div className="text-xl font-extrabold text-slate-900">{attendanceList.length}</div>
+                  <div className="text-[11px] font-semibold text-slate-500">Tổng điểm danh</div>
+                </div>
+                <div className="card p-3">
+                  <div className="text-xl font-extrabold text-emerald-700">
+                    {attendanceList.filter((r) => r.participationMode !== 'proxy').length}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500">Chính thức</div>
+                </div>
+                <div className="card p-3">
+                  <div className="text-xl font-extrabold text-amber-700">
+                    {attendanceList.filter((r) => r.participationMode === 'proxy').length}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500">Dự thay</div>
+                </div>
+              </div>
+
+              <div className="card overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                  <span className="text-sm font-bold text-slate-800">Danh sách ({attendanceList.length})</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    onClick={() => exportAttendanceExcel({ meeting, attendanceList, showFullPhone: isOffice, actor: profile })}
+                    className="btn-secondary py-1.5 px-3 text-xs"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" /> Excel
+                  </button>
+                  <button
+                    onClick={() => exportAttendanceDocx({ meeting, attendanceList, settings, actor: profile })}
+                    className="btn-secondary py-1.5 px-3 text-xs"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-gov-700" /> Word
+                  </button>
+                  {!isAttLocked && !isClosed && (
+                    <button onClick={handleLockAttendance} className="btn-danger py-1.5 px-3 text-xs">
+                      <Lock className="h-3.5 w-3.5" /> Chốt sổ
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {attendanceList.length === 0 && (
+                  <div className="p-6 text-center text-xs text-slate-400">Chưa có ai điểm danh.</div>
+                )}
+                {attendanceList.map((r, idx) => (
+                  <div key={r.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 font-bold text-slate-600">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-slate-900">{r.fullName}</div>
+                        <div className="truncate text-[11px] text-slate-500">
+                          {r.unitName} • {r.participationMode === 'proxy' ? `Dự thay: ${r.proxyForName}` : 'Chính thức'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="hidden rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 sm:inline">
+                        {formatTimestampVn(r.checkedInAt)}
+                      </span>
+                      <button onClick={() => handleEditAttendance(r)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={() => handleDeleteAttendance(r)} className="rounded-lg p-1.5 text-red-500 hover:bg-red-50">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: PIN & ĐÓNG HỌP */}
+      {tab === 'control' && canManage && (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="card p-5 space-y-3">
+            <div className="text-sm font-bold text-slate-900">Cổng Khách mời ngoài</div>
+            <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs border border-slate-200">
+              <span className="truncate font-mono text-gov-800">{portalUrl}</span>
+              <button onClick={() => navigator.clipboard.writeText(portalUrl)} className="ml-2 shrink-0 font-bold text-gov-700">
+                <Copy className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-xl bg-gov-50 p-3 text-center">
+              <div className="text-[11px] font-semibold text-gov-700">MÃ PIN</div>
+              <div className="font-mono text-3xl font-extrabold tracking-[0.25em] text-gov-900">{meetingPin || '••••••'}</div>
+            </div>
+          </div>
+
+          <div className="card flex flex-col justify-between border-red-200 p-5 space-y-4">
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-red-700">Đóng cuộc họp &amp; Thu hồi Drive</div>
+              <p className="text-xs text-slate-500">
+                Tự động thu hồi toàn bộ link chia sẻ Tài liệu thường trên Google Drive và khóa cổng PIN.
+              </p>
+            </div>
+            {isLeaderOrAdmin ? (
+              <button disabled={isClosed} onClick={handleCloseMeeting} className="btn-danger w-full text-xs">
+                <Lock className="h-4 w-4" /> {isClosed ? 'Đã đóng & thu hồi Drive' : 'Đóng cuộc họp ngay'}
+              </button>
+            ) : (
+              <div className="text-xs font-medium text-amber-700">Chỉ Lãnh đạo Văn phòng / Quản trị viên có quyền đóng họp.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Upload tài liệu */}
+      {uploadOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <form onSubmit={handleUploadDoc} className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900">Tải tài liệu lên Google Drive</h3>
+              <button type="button" onClick={() => setUploadOpen(false)} className="rounded-xl p-1 text-slate-400 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <input
+              required
+              className="input-field"
+              placeholder="Tên tài liệu *"
+              value={uploadTitle}
+              onChange={(e) => setUploadTitle(e.target.value)}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'public_meeting', label: 'Tài liệu thường', icon: Globe },
+                { id: 'internal_only', label: 'Tài liệu nội bộ', icon: Lock },
+              ].map((lv) => {
+                const Icon = lv.icon;
+                return (
+                  <button
+                    key={lv.id}
+                    type="button"
+                    onClick={() => setUploadLevel(lv.id)}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold ${
+                      uploadLevel === lv.id
+                        ? 'border-gov-600 bg-gov-50 text-gov-800'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" /> {lv.label}
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="file"
+              required
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+              className="block w-full text-xs text-slate-600 file:mr-2 file:rounded-xl file:border-0 file:bg-gov-50 file:px-3 file:py-2 file:text-xs file:font-bold file:text-gov-800"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setUploadOpen(false)} className="btn-secondary text-xs">
+                Hủy
+              </button>
+              <button type="submit" disabled={uploading} className="btn-primary text-xs">
+                <Upload className="h-4 w-4" /> {uploading ? 'Đang tải...' : 'Tải lên'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <QrScannerModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        onScanned={(payload) => executeInternalCheckIn(payload)}
+      />
+
+      <InvitationExportModal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        meeting={meeting}
+        meetingPin={meetingPin}
+      />
+    </div>
+  );
+}

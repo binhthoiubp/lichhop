@@ -1,0 +1,194 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== HÀM TRỢ GIÚP XÁC THỰC, 2FA & PHÂN QUYỀN =====
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasActiveUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().data.isActive == true;
+    }
+
+    // Khóa cứng 2FA TOTP ở tầng CSDL: authTime phải khớp phiên đăng nhập hiện tại và chưa hết hạn
+    function hasValid2FA() {
+      let sessPath = /databases/$(database)/documents/user_2fa_sessions/$(request.auth.uid);
+      return hasActiveUser()
+        && userDoc().data.twoFactorEnabled == true
+        && exists(sessPath)
+        && get(sessPath).data.authTime == request.auth.token.auth_time
+        && get(sessPath).data.expiresAt > request.time;
+    }
+
+    function role() {
+      return userDoc().data.role;
+    }
+
+    function userUnitId() {
+      return userDoc().data.unitId;
+    }
+
+    function userStaffId() {
+      return userDoc().data.staffId;
+    }
+
+    function isAdmin() {
+      return hasValid2FA() && role() == 'admin';
+    }
+
+    function isOfficeLeader() {
+      return hasValid2FA() && role() == 'office_leader';
+    }
+
+    function isLeaderOrAdmin() {
+      return hasValid2FA() && (role() == 'admin' || role() == 'office_leader');
+    }
+
+    function isOffice() {
+      return hasValid2FA() && (role() == 'admin' || role() == 'office_leader' || role() == 'office_staff');
+    }
+
+    function isUnitUser() {
+      return hasValid2FA() && role() == 'unit_user';
+    }
+
+    function isInternal() {
+      return hasValid2FA();
+    }
+
+    function canReadInternalMeetingDocs(meetingData) {
+      return isOffice()
+        || (isUnitUser() && meetingData.ownerUnitId == userUnitId())
+        || (isInternal() && meetingData.allowAllInternalDocs == true)
+        || (isInternal() && (
+              (userStaffId() != null && userStaffId() in meetingData.attendeeStaffIds)
+              || (userUnitId() != null && userUnitId() in meetingData.attendeeUnitIds)
+              || (userStaffId() != null && meetingData.chairStaffId == userStaffId())
+           ));
+    }
+
+    function canManageMeeting(meetingData) {
+      return isLeaderOrAdmin()
+        || (role() == 'office_staff' && hasValid2FA() && meetingData.sourceType == 'ubnd_weekly')
+        || (isUnitUser()
+            && meetingData.sourceType == 'unit_booking'
+            && meetingData.ownerUnitId == userUnitId()
+            && (meetingData.bookingStatus == 'approved' || meetingData.bookingStatus == 'relocated'));
+    }
+
+    // ===== 1. CÀI ĐẶT HỆ THỐNG ĐỘNG =====
+    match /system_settings/{settingId} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
+    // ===== 2. TÀI KHOẢN & 2FA =====
+    match /users/{uid} {
+      allow read: if (isSignedIn() && request.auth.uid == uid) || isOffice();
+      allow create, delete: if false;
+      allow update: if isAdmin();
+    }
+
+    match /user_2fa_secrets/{uid} {
+      allow read, write: if false;
+    }
+
+    match /user_2fa_sessions/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // ===== 3. DANH MỤC CHUẨN (MASTER DATA) =====
+    match /master_units/{id} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
+    match /master_staff/{id} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
+    match /master_staff_private/{id} {
+      allow read: if isOffice();
+      allow write: if isAdmin();
+    }
+
+    match /master_locations/{id} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
+    match /master_signers/{id} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
+    // ===== 4. LỊCH CÔNG TÁC TUẦN (HEADER) =====
+    match /weekly_schedules/{weekKey} {
+      allow read: if isInternal();
+      allow create: if isOffice() && request.resource.data.isLocked == false;
+      allow update: if isLeaderOrAdmin()
+        || (isOffice()
+            && resource.data.isLocked == false
+            && request.resource.data.isLocked == false
+            && request.resource.data.status == 'draft');
+      allow delete: if isLeaderOrAdmin();
+    }
+
+    // ===== 5. CUỘC HỌP, ĐĂNG KÝ PHÒNG HỌP, TÀI LIỆU & ĐIỂM DANH =====
+    match /meetings/{meetingId} {
+      allow read: if isInternal();
+      allow create, update, delete: if false;
+
+      match /documents/{docId} {
+        allow read: if isInternal() && (
+          resource.data.securityLevel == 'public_meeting'
+          || canReadInternalMeetingDocs(get(/databases/$(database)/documents/meetings/$(meetingId)).data)
+        );
+        allow write: if false;
+      }
+
+      match /attendance/{recordId} {
+        allow read: if isInternal() && (
+          canManageMeeting(get(/databases/$(database)/documents/meetings/$(meetingId)).data)
+          || recordId == ('uid_' + request.auth.uid)
+        );
+        allow create, update, delete: if false;
+      }
+
+      match /attendance_locks/{lockKey} {
+        allow read, write: if false;
+      }
+    }
+
+    match /meeting_secrets/{meetingId} {
+      allow read: if isOffice()
+        || (isUnitUser()
+            && resource.data.sourceType == 'unit_booking'
+            && resource.data.ownerUnitId == userUnitId());
+      allow write: if false;
+    }
+
+    match /meeting_runtime_secrets/{meetingId} {
+      allow read, write: if false;
+    }
+
+    // ===== 6. NHẬT KÝ HỆ THỐNG BẤT BIẾN (AUDIT LOG) =====
+    match /audit_logs/{logId} {
+      allow read: if isLeaderOrAdmin();
+      allow create: if isInternal()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.action in ['DOCX_WEEKLY_EXPORTED', 'DOCX_INVITATION_EXPORTED', 'ATTENDANCE_EXPORTED']
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
