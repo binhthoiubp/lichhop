@@ -1,16 +1,16 @@
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
-import { requireAuth, sendJson } from '../_lib/authMiddleware.js';
-import { writeAuditLog } from '../_lib/audit.js';
+﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
+import { writeAuditLog } from '../../_lib/audit.js';
 
 /**
  * POST /api/schedules/publish
- * Lãnh đạo Văn phòng (office_leader) hoặc Quản trị hệ thống (admin)
- * Duyệt & Khóa hoặc Mở khóa Lịch công tác tuần (hoặc cập nhật ghi chú mở rộng của tuần)
- * và tự động ghi Nhật ký Hệ thống bất biến (Audit Log).
+ * LÃ£nh Ä‘áº¡o VÄƒn phÃ²ng (office_leader) hoáº·c Quáº£n trá»‹ há»‡ thá»‘ng (admin)
+ * Duyá»‡t & KhÃ³a hoáº·c Má»Ÿ khÃ³a Lá»‹ch cÃ´ng tÃ¡c tuáº§n (hoáº·c cáº­p nháº­t ghi chÃº má»Ÿ rá»™ng cá»§a tuáº§n)
+ * vÃ  tá»± Ä‘á»™ng ghi Nháº­t kÃ½ Há»‡ thá»‘ng báº¥t biáº¿n (Audit Log).
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -18,7 +18,7 @@ export default async function handler(req, res) {
       req.body || {};
 
     if (!weekKey) {
-      return sendJson(res, 400, { error: 'Thiếu mã tuần (weekKey).' });
+      return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ tuáº§n (weekKey).' });
     }
 
     const allowedRoles = action === 'save_note' ? ['admin', 'office_leader', 'office_staff'] : ['admin', 'office_leader'];
@@ -33,7 +33,7 @@ export default async function handler(req, res) {
 
     if (action === 'save_note') {
       if (before?.isLocked && !['admin', 'office_leader'].includes(user.role)) {
-        return sendJson(res, 403, { error: 'Lịch tuần đã bị khóa, không thể sửa ghi chú mở rộng.' });
+        return sendJson(res, 403, { error: 'Lá»‹ch tuáº§n Ä‘Ã£ bá»‹ khÃ³a, khÃ´ng thá»ƒ sá»­a ghi chÃº má»Ÿ rá»™ng.' });
       }
       await weekRef.set(
         {
@@ -72,8 +72,8 @@ export default async function handler(req, res) {
       targetCollection: 'weekly_schedules',
       targetId: weekKey,
       summary: isLocking
-        ? `Duyệt & Khóa Lịch công tác tuần ${weekKey}`
-        : `Mở khóa Lịch công tác tuần ${weekKey} để cập nhật`,
+        ? `Duyá»‡t & KhÃ³a Lá»‹ch cÃ´ng tÃ¡c tuáº§n ${weekKey}`
+        : `Má»Ÿ khÃ³a Lá»‹ch cÃ´ng tÃ¡c tuáº§n ${weekKey} Ä‘á»ƒ cáº­p nháº­t`,
       beforeData: before ? { status: before.status, isLocked: before.isLocked } : null,
       afterData: { status: nextData.status, isLocked: nextData.isLocked },
       reason,
@@ -82,6 +82,7 @@ export default async function handler(req, res) {
     return sendJson(res, 200, { success: true, isLocked: isLocking });
   } catch (err) {
     console.error('[schedules/publish]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi duyệt/khóa Lịch công tác tuần.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i duyá»‡t/khÃ³a Lá»‹ch cÃ´ng tÃ¡c tuáº§n.' });
   }
 }
+

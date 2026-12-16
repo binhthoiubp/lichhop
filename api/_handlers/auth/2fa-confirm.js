@@ -1,16 +1,16 @@
-import * as OTPAuth from 'otpauth';
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
-import { decryptText } from '../_lib/crypto.js';
-import { requireAuth, sendJson } from '../_lib/authMiddleware.js';
-import { writeAuditLog } from '../_lib/audit.js';
+﻿import * as OTPAuth from 'otpauth';
+import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { decryptText } from '../../_lib/crypto.js';
+import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
+import { writeAuditLog } from '../../_lib/audit.js';
 
 /**
  * POST /api/auth/2fa-confirm
- * Xác nhận mã 6 số lần đầu từ Google Authenticator -> kích hoạt chính thức 2FA và mở phiên 12 giờ.
+ * XÃ¡c nháº­n mÃ£ 6 sá»‘ láº§n Ä‘áº§u tá»« Google Authenticator -> kÃ­ch hoáº¡t chÃ­nh thá»©c 2FA vÃ  má»Ÿ phiÃªn 12 giá».
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -20,7 +20,7 @@ export default async function handler(req, res) {
     const { decoded, user } = ctx;
     const code = String(req.body?.code || '').replace(/\s+/g, '');
     if (!/^\d{6}$/.test(code)) {
-      return sendJson(res, 400, { error: 'Mã xác thực 2FA phải gồm đúng 6 chữ số.' });
+      return sendJson(res, 400, { error: 'MÃ£ xÃ¡c thá»±c 2FA pháº£i gá»“m Ä‘Ãºng 6 chá»¯ sá»‘.' });
     }
 
     const { db, FieldValue, Timestamp } = getFirebaseAdmin();
@@ -28,7 +28,7 @@ export default async function handler(req, res) {
     const secretSnap = await secretRef.get();
 
     if (!secretSnap.exists || !secretSnap.data().tempEncryptedSecret) {
-      return sendJson(res, 400, { error: 'Chưa có phiên thiết lập 2FA tạm. Vui lòng tạo lại mã QR.' });
+      return sendJson(res, 400, { error: 'ChÆ°a cÃ³ phiÃªn thiáº¿t láº­p 2FA táº¡m. Vui lÃ²ng táº¡o láº¡i mÃ£ QR.' });
     }
 
     const data = secretSnap.data();
@@ -47,13 +47,13 @@ export default async function handler(req, res) {
 
     const delta = totp.validate({ token: code, window: 1 });
     if (delta === null) {
-      return sendJson(res, 400, { error: 'Mã 6 số không chính xác hoặc đã hết hạn. Vui lòng kiểm tra giờ điện thoại và thử lại.' });
+      return sendJson(res, 400, { error: 'MÃ£ 6 sá»‘ khÃ´ng chÃ­nh xÃ¡c hoáº·c Ä‘Ã£ háº¿t háº¡n. Vui lÃ²ng kiá»ƒm tra giá» Ä‘iá»‡n thoáº¡i vÃ  thá»­ láº¡i.' });
     }
 
     const usedStep = Math.floor(Date.now() / 1000 / 30) + delta;
     const nowMs = Date.now();
-    const expiresAt = Timestamp.fromMillis(nowMs + 15 * 60 * 1000); // Hết hạn trượt 15 phút không hoạt động
-    const maxExpiresAt = Timestamp.fromMillis(nowMs + 12 * 60 * 60 * 1000); // Trần tối đa 12 giờ
+    const expiresAt = Timestamp.fromMillis(nowMs + 15 * 60 * 1000); // Háº¿t háº¡n trÆ°á»£t 15 phÃºt khÃ´ng hoáº¡t Ä‘á»™ng
+    const maxExpiresAt = Timestamp.fromMillis(nowMs + 12 * 60 * 60 * 1000); // Tráº§n tá»‘i Ä‘a 12 giá»
 
     const batch = db.batch();
     batch.set(secretRef, {
@@ -86,12 +86,13 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: 'users',
       targetId: user.uid,
-      summary: `Tài khoản ${user.fullName || user.email} đã kích hoạt xác thực 2 lớp (2FA)`,
+      summary: `TÃ i khoáº£n ${user.fullName || user.email} Ä‘Ã£ kÃ­ch hoáº¡t xÃ¡c thá»±c 2 lá»›p (2FA)`,
     });
 
     return sendJson(res, 200, { success: true, expiresAtMs: expiresAt.toMillis() });
   } catch (err) {
     console.error('[2fa-confirm]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi xác nhận kích hoạt 2FA.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i xÃ¡c nháº­n kÃ­ch hoáº¡t 2FA.' });
   }
 }
+

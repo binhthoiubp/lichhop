@@ -1,17 +1,17 @@
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
-import { requireAuth, canUserManageMeeting, sendJson } from '../_lib/authMiddleware.js';
-import { writeAuditLog } from '../_lib/audit.js';
+﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { requireAuth, canUserManageMeeting, sendJson } from '../../_lib/authMiddleware.js';
+import { writeAuditLog } from '../../_lib/audit.js';
 
 /**
  * POST /api/attendance/manage
- * Chỉ Thư ký cuộc họp / Chuyên viên Văn phòng (họp UBND) / Đơn vị chủ trì (họp riêng) / Admin:
- *  - action = 'edit': Hiệu chỉnh sai sót thông tin lượt điểm danh (bắt buộc ghi lý do & Audit Log)
- *  - action = 'delete': Xóa lượt điểm danh nhầm và giải phóng toàn bộ khóa attendance_locks tương ứng (ghi Audit Log)
- *  - action = 'lock': Chốt sổ điểm danh (khóa cứng không cho điểm danh thêm, ghi Audit Log)
+ * Chá»‰ ThÆ° kÃ½ cuá»™c há»p / ChuyÃªn viÃªn VÄƒn phÃ²ng (há»p UBND) / ÄÆ¡n vá»‹ chá»§ trÃ¬ (há»p riÃªng) / Admin:
+ *  - action = 'edit': Hiá»‡u chá»‰nh sai sÃ³t thÃ´ng tin lÆ°á»£t Ä‘iá»ƒm danh (báº¯t buá»™c ghi lÃ½ do & Audit Log)
+ *  - action = 'delete': XÃ³a lÆ°á»£t Ä‘iá»ƒm danh nháº§m vÃ  giáº£i phÃ³ng toÃ n bá»™ khÃ³a attendance_locks tÆ°Æ¡ng á»©ng (ghi Audit Log)
+ *  - action = 'lock': Chá»‘t sá»• Ä‘iá»ƒm danh (khÃ³a cá»©ng khÃ´ng cho Ä‘iá»ƒm danh thÃªm, ghi Audit Log)
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -21,17 +21,17 @@ export default async function handler(req, res) {
     const { user } = ctx;
     const { action, meetingId, recordId, updates = {}, reason = '' } = req.body || {};
     if (!action || !meetingId) {
-      return sendJson(res, 400, { error: 'Thiếu mã cuộc họp hoặc thao tác quản lý điểm danh.' });
+      return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ cuá»™c há»p hoáº·c thao tÃ¡c quáº£n lÃ½ Ä‘iá»ƒm danh.' });
     }
 
     const { db, FieldValue } = getFirebaseAdmin();
     const meetingRef = db.collection('meetings').doc(meetingId);
     const meetingSnap = await meetingRef.get();
-    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
+    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y cuá»™c há»p.' });
 
     const meeting = meetingSnap.data();
     if (!canUserManageMeeting(user, meeting)) {
-      return sendJson(res, 403, { error: 'Bạn không có quyền hiệu chỉnh hoặc chốt sổ điểm danh cuộc họp này.' });
+      return sendJson(res, 403, { error: 'Báº¡n khÃ´ng cÃ³ quyá»n hiá»‡u chá»‰nh hoáº·c chá»‘t sá»• Ä‘iá»ƒm danh cuá»™c há»p nÃ y.' });
     }
 
     if (action === 'lock') {
@@ -47,21 +47,21 @@ export default async function handler(req, res) {
         actor: user,
         targetCollection: 'meetings',
         targetId: meetingId,
-        summary: `Chốt sổ điểm danh cuộc họp "${meeting.title}"`,
-        reason: reason || 'Thư ký/Văn phòng chốt sổ điểm danh',
+        summary: `Chá»‘t sá»• Ä‘iá»ƒm danh cuá»™c há»p "${meeting.title}"`,
+        reason: reason || 'ThÆ° kÃ½/VÄƒn phÃ²ng chá»‘t sá»• Ä‘iá»ƒm danh',
       });
 
       return sendJson(res, 200, { success: true });
     }
 
-    if (!recordId) return sendJson(res, 400, { error: 'Thiếu mã bản ghi điểm danh.' });
+    if (!recordId) return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ báº£n ghi Ä‘iá»ƒm danh.' });
     if (!reason.trim()) {
-      return sendJson(res, 400, { error: 'Bắt buộc nhập lý do khi hiệu chỉnh hoặc xóa lượt điểm danh nhầm.' });
+      return sendJson(res, 400, { error: 'Báº¯t buá»™c nháº­p lÃ½ do khi hiá»‡u chá»‰nh hoáº·c xÃ³a lÆ°á»£t Ä‘iá»ƒm danh nháº§m.' });
     }
 
     const attRef = meetingRef.collection('attendance').doc(recordId);
     const attSnap = await attRef.get();
-    if (!attSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy bản ghi điểm danh.' });
+    if (!attSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y báº£n ghi Ä‘iá»ƒm danh.' });
     const oldRecord = attSnap.data();
 
     if (action === 'edit') {
@@ -91,7 +91,7 @@ export default async function handler(req, res) {
         actor: user,
         targetCollection: `meetings/${meetingId}/attendance`,
         targetId: recordId,
-        summary: `Hiệu chỉnh lượt điểm danh của "${oldRecord.fullName}" trong cuộc họp "${meeting.title}"`,
+        summary: `Hiá»‡u chá»‰nh lÆ°á»£t Ä‘iá»ƒm danh cá»§a "${oldRecord.fullName}" trong cuá»™c há»p "${meeting.title}"`,
         beforeData: {
           fullName: oldRecord.fullName,
           unitName: oldRecord.unitName,
@@ -129,7 +129,7 @@ export default async function handler(req, res) {
         actor: user,
         targetCollection: `meetings/${meetingId}/attendance`,
         targetId: recordId,
-        summary: `Xóa lượt điểm danh nhầm của "${oldRecord.fullName}" (${oldRecord.phoneMasked || oldRecord.userId}) trong cuộc họp "${meeting.title}"`,
+        summary: `XÃ³a lÆ°á»£t Ä‘iá»ƒm danh nháº§m cá»§a "${oldRecord.fullName}" (${oldRecord.phoneMasked || oldRecord.userId}) trong cuá»™c há»p "${meeting.title}"`,
         beforeData: {
           fullName: oldRecord.fullName,
           unitName: oldRecord.unitName,
@@ -142,9 +142,10 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { success: true });
     }
 
-    return sendJson(res, 400, { error: 'Hành động không hợp lệ.' });
+    return sendJson(res, 400, { error: 'HÃ nh Ä‘á»™ng khÃ´ng há»£p lá»‡.' });
   } catch (err) {
     console.error('[attendance/manage]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi quản lý sổ điểm danh.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i quáº£n lÃ½ sá»• Ä‘iá»ƒm danh.' });
   }
 }
+

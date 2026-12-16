@@ -1,7 +1,7 @@
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
-import { encryptText, generatePin6, generateRandomHex, sha256Hex } from '../_lib/crypto.js';
-import { requireAuth, sendJson } from '../_lib/authMiddleware.js';
-import { writeAuditLog } from '../_lib/audit.js';
+﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { encryptText, generatePin6, generateRandomHex, sha256Hex } from '../../_lib/crypto.js';
+import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
+import { writeAuditLog } from '../../_lib/audit.js';
 
 function addDaysIso(dateStr, days) {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -14,12 +14,12 @@ function addDaysIso(dateStr, days) {
 
 /**
  * POST /api/schedules/clone-fixed
- * Nhân bản các lịch cố định (Chào cờ sáng Thứ Hai, Tiếp công dân sáng Thứ Năm, khung trực cuối tuần)
- * từ tuần nguồn (sourceWeekKey) sang tuần đích (targetWeekKey).
+ * NhÃ¢n báº£n cÃ¡c lá»‹ch cá»‘ Ä‘á»‹nh (ChÃ o cá» sÃ¡ng Thá»© Hai, Tiáº¿p cÃ´ng dÃ¢n sÃ¡ng Thá»© NÄƒm, khung trá»±c cuá»‘i tuáº§n)
+ * tá»« tuáº§n nguá»“n (sourceWeekKey) sang tuáº§n Ä‘Ã­ch (targetWeekKey).
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -32,14 +32,14 @@ export default async function handler(req, res) {
     const { user } = ctx;
     const { sourceWeekKey, targetWeekKey } = req.body || {};
     if (!sourceWeekKey || !targetWeekKey || sourceWeekKey === targetWeekKey) {
-      return sendJson(res, 400, { error: 'Vui lòng chọn tuần nguồn và tuần đích hợp lệ.' });
+      return sendJson(res, 400, { error: 'Vui lÃ²ng chá»n tuáº§n nguá»“n vÃ  tuáº§n Ä‘Ã­ch há»£p lá»‡.' });
     }
 
     const { db, FieldValue, Timestamp } = getFirebaseAdmin();
     const targetWeekRef = db.collection('weekly_schedules').doc(targetWeekKey);
     const targetWeekSnap = await targetWeekRef.get();
     if (targetWeekSnap.exists && targetWeekSnap.data().isLocked && !['admin', 'office_leader'].includes(user.role)) {
-      return sendJson(res, 403, { error: 'Tuần đích đã bị khóa, không thể nhân bản thêm lịch.' });
+      return sendJson(res, 403, { error: 'Tuáº§n Ä‘Ã­ch Ä‘Ã£ bá»‹ khÃ³a, khÃ´ng thá»ƒ nhÃ¢n báº£n thÃªm lá»‹ch.' });
     }
 
     const sourceSnap = await db
@@ -58,11 +58,11 @@ export default async function handler(req, res) {
 
     if (fixedItems.length === 0) {
       return sendJson(res, 400, {
-        error: 'Tuần nguồn chưa có bản ghi nào được đánh dấu "Lịch cố định", "Lịch trực cuối tuần" hoặc "TTHC sáng Thứ Bảy".',
+        error: 'Tuáº§n nguá»“n chÆ°a cÃ³ báº£n ghi nÃ o Ä‘Æ°á»£c Ä‘Ã¡nh dáº¥u "Lá»‹ch cá»‘ Ä‘á»‹nh", "Lá»‹ch trá»±c cuá»‘i tuáº§n" hoáº·c "TTHC sÃ¡ng Thá»© Báº£y".',
       });
     }
 
-    // Kiểm tra các mục đã có ở tuần đích để tránh nhân bản trùng
+    // Kiá»ƒm tra cÃ¡c má»¥c Ä‘Ã£ cÃ³ á»Ÿ tuáº§n Ä‘Ã­ch Ä‘á»ƒ trÃ¡nh nhÃ¢n báº£n trÃ¹ng
     const targetExistingSnap = await db
       .collection('meetings')
       .where('weekKey', '==', targetWeekKey)
@@ -154,12 +154,13 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: 'weekly_schedules',
       targetId: targetWeekKey,
-      summary: `Nhân bản ${clonedCount} lịch cố định từ tuần ${sourceWeekKey} sang tuần ${targetWeekKey}`,
+      summary: `NhÃ¢n báº£n ${clonedCount} lá»‹ch cá»‘ Ä‘á»‹nh tá»« tuáº§n ${sourceWeekKey} sang tuáº§n ${targetWeekKey}`,
     });
 
     return sendJson(res, 200, { success: true, clonedCount });
   } catch (err) {
     console.error('[schedules/clone-fixed]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi nhân bản lịch cố định.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i nhÃ¢n báº£n lá»‹ch cá»‘ Ä‘á»‹nh.' });
   }
 }
+

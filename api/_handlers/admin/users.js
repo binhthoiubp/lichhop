@@ -1,18 +1,18 @@
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
-import { maskPhone, isValidVnPhone10 } from '../_lib/crypto.js';
-import { requireAuth, sendJson } from '../_lib/authMiddleware.js';
-import { writeAuditLog } from '../_lib/audit.js';
+﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { maskPhone, isValidVnPhone10 } from '../../_lib/crypto.js';
+import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
+import { writeAuditLog } from '../../_lib/audit.js';
 
 const ALLOWED_ROLES = ['admin', 'office_leader', 'office_staff', 'unit_user', 'internal_delegate'];
 
 /**
  * POST /api/admin/users
- * Quản trị tài khoản nội bộ (chỉ Admin đã qua 2FA):
+ * Quáº£n trá»‹ tÃ i khoáº£n ná»™i bá»™ (chá»‰ Admin Ä‘Ã£ qua 2FA):
  * action: 'create' | 'update' | 'reset_2fa' | 'toggle_active'
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -38,13 +38,13 @@ export default async function handler(req, res) {
       } = req.body;
 
       if (!email || !password || password.length < 8 || !fullName) {
-        return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ Email, Họ tên và Mật khẩu (tối thiểu 8 ký tự).' });
+        return sendJson(res, 400, { error: 'Vui lÃ²ng nháº­p Ä‘áº§y Ä‘á»§ Email, Há» tÃªn vÃ  Máº­t kháº©u (tá»‘i thiá»ƒu 8 kÃ½ tá»±).' });
       }
       if (!ALLOWED_ROLES.includes(role)) {
-        return sendJson(res, 400, { error: 'Vai trò phân quyền không hợp lệ.' });
+        return sendJson(res, 400, { error: 'Vai trÃ² phÃ¢n quyá»n khÃ´ng há»£p lá»‡.' });
       }
       if (phone && !isValidVnPhone10(phone)) {
-        return sendJson(res, 400, { error: 'Số điện thoại di động phải đúng định dạng 10 chữ số Việt Nam (VD: 0901234567).' });
+        return sendJson(res, 400, { error: 'Sá»‘ Ä‘iá»‡n thoáº¡i di Ä‘á»™ng pháº£i Ä‘Ãºng Ä‘á»‹nh dáº¡ng 10 chá»¯ sá»‘ Viá»‡t Nam (VD: 0901234567).' });
       }
 
       const createdAuth = await auth.createUser({
@@ -79,7 +79,7 @@ export default async function handler(req, res) {
         actor,
         targetCollection: 'users',
         targetId: createdAuth.uid,
-        summary: `Tạo tài khoản mới ${userDoc.fullName} (${userDoc.email}) với vai trò ${role}`,
+        summary: `Táº¡o tÃ i khoáº£n má»›i ${userDoc.fullName} (${userDoc.email}) vá»›i vai trÃ² ${role}`,
         afterData: { email: userDoc.email, role, unitName: userDoc.unitName },
       });
 
@@ -88,17 +88,17 @@ export default async function handler(req, res) {
 
     if (action === 'update') {
       const { uid, fullName, role, unitId, unitName, staffId, shortTitle, fullTitle, phone } = req.body;
-      if (!uid) return sendJson(res, 400, { error: 'Thiếu mã tài khoản (uid).' });
+      if (!uid) return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ tÃ i khoáº£n (uid).' });
       if (role && !ALLOWED_ROLES.includes(role)) {
-        return sendJson(res, 400, { error: 'Vai trò phân quyền không hợp lệ.' });
+        return sendJson(res, 400, { error: 'Vai trÃ² phÃ¢n quyá»n khÃ´ng há»£p lá»‡.' });
       }
       if (phone && !isValidVnPhone10(phone)) {
-        return sendJson(res, 400, { error: 'Số điện thoại phải đúng 10 chữ số Việt Nam.' });
+        return sendJson(res, 400, { error: 'Sá»‘ Ä‘iá»‡n thoáº¡i pháº£i Ä‘Ãºng 10 chá»¯ sá»‘ Viá»‡t Nam.' });
       }
 
       const ref = db.collection('users').doc(uid);
       const snap = await ref.get();
-      if (!snap.exists) return sendJson(res, 404, { error: 'Không tìm thấy tài khoản.' });
+      if (!snap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y tÃ i khoáº£n.' });
       const before = snap.data();
 
       const updates = {
@@ -121,7 +121,7 @@ export default async function handler(req, res) {
         actor,
         targetCollection: 'users',
         targetId: uid,
-        summary: `Cập nhật hồ sơ/phân quyền tài khoản ${updates.fullName} (Vai trò: ${updates.role})`,
+        summary: `Cáº­p nháº­t há»“ sÆ¡/phÃ¢n quyá»n tÃ i khoáº£n ${updates.fullName} (Vai trÃ²: ${updates.role})`,
         beforeData: { role: before.role, unitName: before.unitName },
         afterData: { role: updates.role, unitName: updates.unitName },
       });
@@ -130,8 +130,8 @@ export default async function handler(req, res) {
     }
 
     if (action === 'reset_2fa') {
-      const { uid, reason = 'Người dùng thay đổi/mất thiết bị xác thực' } = req.body;
-      if (!uid) return sendJson(res, 400, { error: 'Thiếu mã tài khoản.' });
+      const { uid, reason = 'NgÆ°á»i dÃ¹ng thay Ä‘á»•i/máº¥t thiáº¿t bá»‹ xÃ¡c thá»±c' } = req.body;
+      if (!uid) return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ tÃ i khoáº£n.' });
 
       const batch = db.batch();
       batch.delete(db.collection('user_2fa_secrets').doc(uid));
@@ -148,7 +148,7 @@ export default async function handler(req, res) {
         actor,
         targetCollection: 'users',
         targetId: uid,
-        summary: `Đặt lại xác thực 2 lớp (2FA) cho tài khoản ${uid}`,
+        summary: `Äáº·t láº¡i xÃ¡c thá»±c 2 lá»›p (2FA) cho tÃ i khoáº£n ${uid}`,
         reason,
       });
 
@@ -156,9 +156,9 @@ export default async function handler(req, res) {
     }
 
     if (action === 'reset_password') {
-      const { uid, newPassword, reason = 'Người dùng liên hệ quản trị viên cấp lại mật khẩu' } = req.body;
+      const { uid, newPassword, reason = 'NgÆ°á»i dÃ¹ng liÃªn há»‡ quáº£n trá»‹ viÃªn cáº¥p láº¡i máº­t kháº©u' } = req.body;
       if (!uid || !newPassword || String(newPassword).length < 8) {
-        return sendJson(res, 400, { error: 'Mật khẩu mới phải có tối thiểu 8 ký tự.' });
+        return sendJson(res, 400, { error: 'Máº­t kháº©u má»›i pháº£i cÃ³ tá»‘i thiá»ƒu 8 kÃ½ tá»±.' });
       }
 
       await auth.updateUser(uid, { password: String(newPassword) });
@@ -170,7 +170,7 @@ export default async function handler(req, res) {
         actor,
         targetCollection: 'users',
         targetId: uid,
-        summary: `Quản trị viên cấp lại mật khẩu cho tài khoản ${uid} (đã thu hồi phiên cũ)`,
+        summary: `Quáº£n trá»‹ viÃªn cáº¥p láº¡i máº­t kháº©u cho tÃ i khoáº£n ${uid} (Ä‘Ã£ thu há»“i phiÃªn cÅ©)`,
         reason,
       });
 
@@ -180,10 +180,10 @@ export default async function handler(req, res) {
     if (action === 'toggle_active') {
       const { uid, isActive, reason = '' } = req.body;
       if (!uid || typeof isActive !== 'boolean') {
-        return sendJson(res, 400, { error: 'Thiếu thông tin khóa/mở khóa tài khoản.' });
+        return sendJson(res, 400, { error: 'Thiáº¿u thÃ´ng tin khÃ³a/má»Ÿ khÃ³a tÃ i khoáº£n.' });
       }
       if (uid === actor.uid && !isActive) {
-        return sendJson(res, 400, { error: 'Không thể tự khóa tài khoản Admin đang sử dụng.' });
+        return sendJson(res, 400, { error: 'KhÃ´ng thá»ƒ tá»± khÃ³a tÃ i khoáº£n Admin Ä‘ang sá»­ dá»¥ng.' });
       }
 
       await auth.updateUser(uid, { disabled: !isActive });
@@ -200,16 +200,17 @@ export default async function handler(req, res) {
         actor,
         targetCollection: 'users',
         targetId: uid,
-        summary: `${isActive ? 'Mở khóa' : 'Khóa'} tài khoản ${uid}`,
+        summary: `${isActive ? 'Má»Ÿ khÃ³a' : 'KhÃ³a'} tÃ i khoáº£n ${uid}`,
         reason,
       });
 
       return sendJson(res, 200, { success: true });
     }
 
-    return sendJson(res, 400, { error: 'Hành động không hợp lệ.' });
+    return sendJson(res, 400, { error: 'HÃ nh Ä‘á»™ng khÃ´ng há»£p lá»‡.' });
   } catch (err) {
     console.error('[admin/users]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi quản trị tài khoản.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i quáº£n trá»‹ tÃ i khoáº£n.' });
   }
 }
+

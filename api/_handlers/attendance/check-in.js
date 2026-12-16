@@ -1,4 +1,4 @@
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
+﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import {
   decryptText,
   hmacSha256Hex,
@@ -6,23 +6,23 @@ import {
   sha256Hex,
   isValidVnPhone10,
   maskPhone,
-} from '../_lib/crypto.js';
-import { requireAuth, sendJson } from '../_lib/authMiddleware.js';
+} from '../../_lib/crypto.js';
+import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 
 const STEP_MS = 30 * 1000;
 
 /**
  * POST /api/attendance/check-in
- * Điểm danh chặt chẽ 1 lần/cuộc họp (2 luồng: Đại biểu nội bộ vs Khách mời ngoài):
- *  - Kiểm tra khung giờ theo đồng hồ chuẩn Server (-30p trước giờ họp đến +20p sau giờ họp)
- *  - Họp Trực tiếp (hoặc dự tại phòng của Hybrid): Bắt buộc QR động 30s (chấp nhận step hiện tại hoặc step-1)
- *  - Họp Trực tuyến (hoặc dự từ xa của Hybrid): Cho phép bấm nút "Điểm danh trực tuyến"
- *  - Khóa cứng 1 lần bằng Deterministic Doc ID (uid_{uid} / phone_{sdt10so}) + attendance_locks chống trùng chéo
- *    giữa userId & SĐT và khóa 1 trình duyệt/thiết bị cho khách mời ngoài.
+ * Äiá»ƒm danh cháº·t cháº½ 1 láº§n/cuá»™c há»p (2 luá»“ng: Äáº¡i biá»ƒu ná»™i bá»™ vs KhÃ¡ch má»i ngoÃ i):
+ *  - Kiá»ƒm tra khung giá» theo Ä‘á»“ng há»“ chuáº©n Server (-30p trÆ°á»›c giá» há»p Ä‘áº¿n +20p sau giá» há»p)
+ *  - Há»p Trá»±c tiáº¿p (hoáº·c dá»± táº¡i phÃ²ng cá»§a Hybrid): Báº¯t buá»™c QR Ä‘á»™ng 30s (cháº¥p nháº­n step hiá»‡n táº¡i hoáº·c step-1)
+ *  - Há»p Trá»±c tuyáº¿n (hoáº·c dá»± tá»« xa cá»§a Hybrid): Cho phÃ©p báº¥m nÃºt "Äiá»ƒm danh trá»±c tuyáº¿n"
+ *  - KhÃ³a cá»©ng 1 láº§n báº±ng Deterministic Doc ID (uid_{uid} / phone_{sdt10so}) + attendance_locks chá»‘ng trÃ¹ng chÃ©o
+ *    giá»¯a userId & SÄT vÃ  khÃ³a 1 trÃ¬nh duyá»‡t/thiáº¿t bá»‹ cho khÃ¡ch má»i ngoÃ i.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -41,34 +41,34 @@ export default async function handler(req, res) {
     } = req.body || {};
 
     if (!meetingId) {
-      return sendJson(res, 400, { error: 'Thiếu mã cuộc họp.' });
+      return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ cuá»™c há»p.' });
     }
     if (!['official', 'proxy'].includes(participationMode)) {
-      return sendJson(res, 400, { error: 'Trạng thái tham dự không hợp lệ.' });
+      return sendJson(res, 400, { error: 'Tráº¡ng thÃ¡i tham dá»± khÃ´ng há»£p lá»‡.' });
     }
     if (participationMode === 'proxy' && !proxyForName.trim()) {
-      return sendJson(res, 400, { error: 'Vui lòng nhập họ tên đồng chí mà bạn dự thay.' });
+      return sendJson(res, 400, { error: 'Vui lÃ²ng nháº­p há» tÃªn Ä‘á»“ng chÃ­ mÃ  báº¡n dá»± thay.' });
     }
 
     const { db, FieldValue } = getFirebaseAdmin();
     const meetingRef = db.collection('meetings').doc(String(meetingId));
     const meetingSnap = await meetingRef.get();
     if (!meetingSnap.exists) {
-      return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
+      return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y cuá»™c há»p.' });
     }
 
     const m = meetingSnap.data();
     if (m.bookingStatus !== 'approved' && m.bookingStatus !== 'relocated') {
-      return sendJson(res, 403, { error: 'Cuộc họp chưa được phê duyệt hoặc đã bị thu hồi.' });
+      return sendJson(res, 403, { error: 'Cuá»™c há»p chÆ°a Ä‘Æ°á»£c phÃª duyá»‡t hoáº·c Ä‘Ã£ bá»‹ thu há»“i.' });
     }
     if (m.paperless?.status === 'closed') {
-      return sendJson(res, 403, { error: 'Cuộc họp đã đóng, không thể điểm danh.' });
+      return sendJson(res, 403, { error: 'Cuá»™c há»p Ä‘Ã£ Ä‘Ã³ng, khÃ´ng thá»ƒ Ä‘iá»ƒm danh.' });
     }
     if (m.paperless?.attendanceLocked) {
-      return sendJson(res, 403, { error: 'Thư ký/Văn phòng đã chốt sổ điểm danh cuộc họp này.' });
+      return sendJson(res, 403, { error: 'ThÆ° kÃ½/VÄƒn phÃ²ng Ä‘Ã£ chá»‘t sá»• Ä‘iá»ƒm danh cuá»™c há»p nÃ y.' });
     }
 
-    // 1. KIỂM TRA KHUNG GIỜ TỰ ĐỘNG (-30 PHÚT ĐẾN +20 PHÚT) THEO GIỜ SERVER
+    // 1. KIá»‚M TRA KHUNG GIá»œ Tá»° Äá»˜NG (-30 PHÃšT Äáº¾N +20 PHÃšT) THEO GIá»œ SERVER
     const settingsSnap = await db.collection('system_settings').doc('default').get();
     const beforeMin = settingsSnap.exists ? (settingsSnap.data().attendanceWindowBeforeMin ?? 30) : 30;
     const afterMin = settingsSnap.exists ? (settingsSnap.data().attendanceWindowAfterMin ?? 20) : 20;
@@ -81,56 +81,56 @@ export default async function handler(req, res) {
     if (nowMs < openMs) {
       return sendJson(res, 403, {
         code: 'WINDOW_TOO_EARLY',
-        error: `Chưa đến khung giờ điểm danh. Hệ thống chỉ mở trước giờ họp ${beforeMin} phút.`,
+        error: `ChÆ°a Ä‘áº¿n khung giá» Ä‘iá»ƒm danh. Há»‡ thá»‘ng chá»‰ má»Ÿ trÆ°á»›c giá» há»p ${beforeMin} phÃºt.`,
       });
     }
     if (nowMs > closeMs) {
       return sendJson(res, 403, {
         code: 'WINDOW_TOO_LATE',
-        error: `Đã hết thời gian điểm danh (quá ${afterMin} phút sau giờ bắt đầu họp). Hệ thống đã tự động khóa.`,
+        error: `ÄÃ£ háº¿t thá»i gian Ä‘iá»ƒm danh (quÃ¡ ${afterMin} phÃºt sau giá» báº¯t Ä‘áº§u há»p). Há»‡ thá»‘ng Ä‘Ã£ tá»± Ä‘á»™ng khÃ³a.`,
       });
     }
 
-    // 2. KIỂM TRA RÀNG BUỘC HÌNH THỨC HỌP & MÃ QR ĐỘNG 30 GIÂY
+    // 2. KIá»‚M TRA RÃ€NG BUá»˜C HÃŒNH THá»¨C Há»ŒP & MÃƒ QR Äá»˜NG 30 GIÃ‚Y
     if (m.meetingFormat === 'in_person' && checkInChannel !== 'in_person_qr') {
       return sendJson(res, 403, {
-        error: 'Cuộc họp Trực tiếp bắt buộc quét Mã QR động 30 giây hiển thị trên màn hình phòng họp.',
+        error: 'Cuá»™c há»p Trá»±c tiáº¿p báº¯t buá»™c quÃ©t MÃ£ QR Ä‘á»™ng 30 giÃ¢y hiá»ƒn thá»‹ trÃªn mÃ n hÃ¬nh phÃ²ng há»p.',
       });
     }
     if (m.meetingFormat === 'online' && checkInChannel !== 'online_direct') {
-      return sendJson(res, 400, { error: 'Cuộc họp Trực tuyến sử dụng nút "Điểm danh trực tuyến".' });
+      return sendJson(res, 400, { error: 'Cuá»™c há»p Trá»±c tuyáº¿n sá»­ dá»¥ng nÃºt "Äiá»ƒm danh trá»±c tuyáº¿n".' });
     }
 
     if (checkInChannel === 'in_person_qr') {
       const parts = String(qrPayload || '').trim().split('.');
       if (parts.length !== 3 || parts[0] !== meetingId) {
-        return sendJson(res, 400, { error: 'Mã QR điểm danh không hợp lệ hoặc không đúng cuộc họp này.' });
+        return sendJson(res, 400, { error: 'MÃ£ QR Ä‘iá»ƒm danh khÃ´ng há»£p lá»‡ hoáº·c khÃ´ng Ä‘Ãºng cuá»™c há»p nÃ y.' });
       }
       const qrStep = Number(parts[1]);
       const qrSig = parts[2];
       const currentStep = Math.floor(nowMs / STEP_MS);
 
-      // Cho phép dung sai tối đa 1 bước trượt (step hiện tại hoặc vừa hết hạn dưới 30s do trễ mạng)
+      // Cho phÃ©p dung sai tá»‘i Ä‘a 1 bÆ°á»›c trÆ°á»£t (step hiá»‡n táº¡i hoáº·c vá»«a háº¿t háº¡n dÆ°á»›i 30s do trá»… máº¡ng)
       if (!Number.isInteger(qrStep) || qrStep > currentStep || qrStep < currentStep - 1) {
         return sendJson(res, 403, {
           code: 'QR_EXPIRED',
-          error: 'Mã QR động 30 giây đã hết hạn. Vui lòng quét lại mã QR mới nhất trên màn hình phòng họp.',
+          error: 'MÃ£ QR Ä‘á»™ng 30 giÃ¢y Ä‘Ã£ háº¿t háº¡n. Vui lÃ²ng quÃ©t láº¡i mÃ£ QR má»›i nháº¥t trÃªn mÃ n hÃ¬nh phÃ²ng há»p.',
         });
       }
 
       const rtSnap = await db.collection('meeting_runtime_secrets').doc(meetingId).get();
       if (!rtSnap.exists) {
-        return sendJson(res, 500, { error: 'Lỗi cấu hình mã QR cuộc họp.' });
+        return sendJson(res, 500, { error: 'Lá»—i cáº¥u hÃ¬nh mÃ£ QR cuá»™c há»p.' });
       }
       const rt = rtSnap.data();
       const qrKey = decryptText({ ciphertext: rt.qrHmacKeyEncrypted, iv: rt.iv, authTag: rt.authTag });
       const expectedSig = hmacSha256Hex(qrKey, `${meetingId}:${qrStep}`);
       if (!safeEqualHex(expectedSig, qrSig)) {
-        return sendJson(res, 403, { error: 'Chữ ký mã QR động không hợp lệ.' });
+        return sendJson(res, 403, { error: 'Chá»¯ kÃ½ mÃ£ QR Ä‘á»™ng khÃ´ng há»£p lá»‡.' });
       }
     }
 
-    // 3. XÁC THỰC ĐỐI TƯỢNG & GHI KHÓA CỨNG 1 LẦN / CHỐNG TRÙNG CHÉO (TRANSACTION)
+    // 3. XÃC THá»°C Äá»I TÆ¯á»¢NG & GHI KHÃ“A Cá»¨NG 1 Láº¦N / CHá»NG TRÃ™NG CHÃ‰O (TRANSACTION)
     if (mode === 'internal') {
       const ctx = await requireAuth(req, res, { require2FA: true });
       if (!ctx) return;
@@ -160,12 +160,12 @@ export default async function handler(req, res) {
         ]);
 
         if (attSnap.exists || uidLockSnap.exists) {
-          return { duplicate: true, message: 'Tài khoản của bạn đã điểm danh cho cuộc họp này rồi (mỗi người chỉ được điểm danh 1 lần).' };
+          return { duplicate: true, message: 'TÃ i khoáº£n cá»§a báº¡n Ä‘Ã£ Ä‘iá»ƒm danh cho cuá»™c há»p nÃ y rá»“i (má»—i ngÆ°á»i chá»‰ Ä‘Æ°á»£c Ä‘iá»ƒm danh 1 láº§n).' };
         }
         if (phoneLockSnap && phoneLockSnap.exists) {
           return {
             duplicate: true,
-            message: `Số điện thoại (${maskPhone(userPhone)}) gắn với hồ sơ của bạn đã được dùng để điểm danh cuộc họp này trước đó.`,
+            message: `Sá»‘ Ä‘iá»‡n thoáº¡i (${maskPhone(userPhone)}) gáº¯n vá»›i há»“ sÆ¡ cá»§a báº¡n Ä‘Ã£ Ä‘Æ°á»£c dÃ¹ng Ä‘á»ƒ Ä‘iá»ƒm danh cuá»™c há»p nÃ y trÆ°á»›c Ä‘Ã³.`,
           };
         }
 
@@ -206,28 +206,28 @@ export default async function handler(req, res) {
       return sendJson(res, 200, {
         success: true,
         recordId: txResult.recordId,
-        message: 'Điểm danh thành công!',
+        message: 'Äiá»ƒm danh thÃ nh cÃ´ng!',
       });
     }
 
-    // ===== LUỒNG KHÁCH MỜI NGOÀI (KHÔNG TÀI KHOẢN) =====
+    // ===== LUá»’NG KHÃCH Má»œI NGOÃ€I (KHÃ”NG TÃ€I KHOáº¢N) =====
     const providedPinHash = sha256Hex(String(pinCode || '').trim());
     if (!m.paperless?.pinHash || !safeEqualHex(providedPinHash, m.paperless.pinHash)) {
-      return sendJson(res, 401, { error: 'Mã PIN cuộc họp không hợp lệ.' });
+      return sendJson(res, 401, { error: 'MÃ£ PIN cuá»™c há»p khÃ´ng há»£p lá»‡.' });
     }
 
     const cleanPhone = String(phone || '').replace(/\D/g, '');
     if (!isValidVnPhone10(cleanPhone)) {
       return sendJson(res, 400, {
-        error: 'Số điện thoại di động bắt buộc đúng 10 chữ số hợp lệ tại Việt Nam (VD: 0901234567).',
+        error: 'Sá»‘ Ä‘iá»‡n thoáº¡i di Ä‘á»™ng báº¯t buá»™c Ä‘Ãºng 10 chá»¯ sá»‘ há»£p lá»‡ táº¡i Viá»‡t Nam (VD: 0901234567).',
       });
     }
     if (!fullName.trim() || !unitName.trim()) {
-      return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ Họ và tên cùng Đơn vị công tác.' });
+      return sendJson(res, 400, { error: 'Vui lÃ²ng nháº­p Ä‘áº§y Ä‘á»§ Há» vÃ  tÃªn cÃ¹ng ÄÆ¡n vá»‹ cÃ´ng tÃ¡c.' });
     }
     const cleanDeviceHash = String(deviceFingerprintHash || '').trim();
     if (!cleanDeviceHash || cleanDeviceHash.length < 16) {
-      return sendJson(res, 400, { error: 'Thiếu mã định danh trình duyệt hợp lệ.' });
+      return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ Ä‘á»‹nh danh trÃ¬nh duyá»‡t há»£p lá»‡.' });
     }
 
     const recordId = `phone_${cleanPhone}`;
@@ -247,13 +247,13 @@ export default async function handler(req, res) {
       if (attSnap.exists || phoneLockSnap.exists) {
         return {
           duplicate: true,
-          message: 'Số điện thoại này đã thực hiện điểm danh cho cuộc họp này rồi (không thể điểm danh lần thứ 2).',
+          message: 'Sá»‘ Ä‘iá»‡n thoáº¡i nÃ y Ä‘Ã£ thá»±c hiá»‡n Ä‘iá»ƒm danh cho cuá»™c há»p nÃ y rá»“i (khÃ´ng thá»ƒ Ä‘iá»ƒm danh láº§n thá»© 2).',
         };
       }
       if (deviceLockSnap.exists) {
         return {
           duplicate: true,
-          message: 'Thiết bị/trình duyệt này đã gửi điểm danh cho cuộc họp này. Mỗi thiết bị chỉ được điểm danh khách mời 1 lần để chống điểm danh hộ.',
+          message: 'Thiáº¿t bá»‹/trÃ¬nh duyá»‡t nÃ y Ä‘Ã£ gá»­i Ä‘iá»ƒm danh cho cuá»™c há»p nÃ y. Má»—i thiáº¿t bá»‹ chá»‰ Ä‘Æ°á»£c Ä‘iá»ƒm danh khÃ¡ch má»i 1 láº§n Ä‘á»ƒ chá»‘ng Ä‘iá»ƒm danh há»™.',
         };
       }
 
@@ -265,7 +265,7 @@ export default async function handler(req, res) {
         phone: cleanPhone,
         phoneMasked: maskPhone(cleanPhone),
         fullName: fullName.trim(),
-        title: 'Khách mời',
+        title: 'KhÃ¡ch má»i',
         unitName: unitName.trim(),
         participationMode,
         proxyForName: participationMode === 'proxy' ? proxyForName.trim() : '',
@@ -292,10 +292,11 @@ export default async function handler(req, res) {
     return sendJson(res, 200, {
       success: true,
       recordId: guestTx.recordId,
-      message: 'Điểm danh thành công! Trân trọng cảm ơn quý đại biểu.',
+      message: 'Äiá»ƒm danh thÃ nh cÃ´ng! TrÃ¢n trá»ng cáº£m Æ¡n quÃ½ Ä‘áº¡i biá»ƒu.',
     });
   } catch (err) {
     console.error('[attendance/check-in]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi xử lý điểm danh.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i xá»­ lÃ½ Ä‘iá»ƒm danh.' });
   }
 }
+

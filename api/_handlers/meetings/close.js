@@ -1,18 +1,18 @@
-import { getFirebaseAdmin } from '../_lib/firebaseAdmin.js';
-import { revokeAnyonePermission } from '../_lib/driveClient.js';
-import { requireAuth, sendJson } from '../_lib/authMiddleware.js';
-import { writeAuditLog } from '../_lib/audit.js';
+﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { revokeAnyonePermission } from '../../_lib/driveClient.js';
+import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
+import { writeAuditLog } from '../../_lib/audit.js';
 
 /**
  * POST /api/meetings/close
- * Admin / Lãnh đạo Văn phòng bấm ĐÓNG CUỘC HỌP:
- *  - Tự động thu hồi toàn bộ quyền chia sẻ link ("Anyone with link") trên Google Drive của Tài liệu thường
- *  - Khóa cứng điểm danh & đóng cổng Mã PIN khách mời ngoài
- *  - Ghi Audit Log bất biến danh sách tệp đã thu hồi
+ * Admin / LÃ£nh Ä‘áº¡o VÄƒn phÃ²ng báº¥m ÄÃ“NG CUá»˜C Há»ŒP:
+ *  - Tá»± Ä‘á»™ng thu há»“i toÃ n bá»™ quyá»n chia sáº» link ("Anyone with link") trÃªn Google Drive cá»§a TÃ i liá»‡u thÆ°á»ng
+ *  - KhÃ³a cá»©ng Ä‘iá»ƒm danh & Ä‘Ã³ng cá»•ng MÃ£ PIN khÃ¡ch má»i ngoÃ i
+ *  - Ghi Audit Log báº¥t biáº¿n danh sÃ¡ch tá»‡p Ä‘Ã£ thu há»“i
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
+    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
   }
 
   try {
@@ -23,13 +23,13 @@ export default async function handler(req, res) {
     if (!ctx) return;
 
     const { user } = ctx;
-    const { meetingId, reason = 'Kết thúc cuộc họp và thu hồi liên kết tài liệu' } = req.body || {};
-    if (!meetingId) return sendJson(res, 400, { error: 'Thiếu mã cuộc họp.' });
+    const { meetingId, reason = 'Káº¿t thÃºc cuá»™c há»p vÃ  thu há»“i liÃªn káº¿t tÃ i liá»‡u' } = req.body || {};
+    if (!meetingId) return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ cuá»™c há»p.' });
 
     const { db, FieldValue } = getFirebaseAdmin();
     const meetingRef = db.collection('meetings').doc(meetingId);
     const meetingSnap = await meetingRef.get();
-    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
+    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y cuá»™c há»p.' });
 
     const meeting = meetingSnap.data();
     const docsSnap = await meetingRef
@@ -55,7 +55,7 @@ export default async function handler(req, res) {
           revokedBy: user.uid,
         });
       } catch (e) {
-        console.error(`[meetings/close] Thu hồi Drive thất bại cho file ${d.driveFileId}:`, e.message);
+        console.error(`[meetings/close] Thu há»“i Drive tháº¥t báº¡i cho file ${d.driveFileId}:`, e.message);
         failedFileIds.push({ fileId: d.driveFileId, title: d.title, error: e.message });
       }
     }
@@ -75,7 +75,7 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: 'meetings',
       targetId: meetingId,
-      summary: `Đóng cuộc họp "${meeting.title}" — Đã thu hồi ${revokedFileIds.length} liên kết Google Drive${failedFileIds.length ? ` (Lỗi: ${failedFileIds.length})` : ''}`,
+      summary: `ÄÃ³ng cuá»™c há»p "${meeting.title}" â€” ÄÃ£ thu há»“i ${revokedFileIds.length} liÃªn káº¿t Google Drive${failedFileIds.length ? ` (Lá»—i: ${failedFileIds.length})` : ''}`,
       beforeData: { status: meeting.paperless?.status || 'open' },
       afterData: { status: 'closed', revokedFileIds, failedFileIds },
       reason,
@@ -88,6 +88,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('[meetings/close]', err);
-    return sendJson(res, 500, { error: err.message || 'Lỗi đóng cuộc họp và thu hồi tài liệu Drive.' });
+    return sendJson(res, 500, { error: err.message || 'Lá»—i Ä‘Ã³ng cuá»™c há»p vÃ  thu há»“i tÃ i liá»‡u Drive.' });
   }
 }
+
