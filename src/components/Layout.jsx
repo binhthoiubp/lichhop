@@ -50,8 +50,8 @@ export default function Layout() {
     (location.pathname.startsWith('/meetings/') ? 'Phòng họp không giấy' : 'Lịch công tác');
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-slate-900 text-slate-100">
-      <div className="flex items-center gap-3 border-b border-white/10 px-4 py-4">
+    <div className="flex h-full flex-col overflow-hidden bg-slate-900 text-slate-100">
+      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-4 py-4">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gov-600 text-white shadow">
           <Building2 className="h-5 w-5" />
         </div>
@@ -89,7 +89,7 @@ export default function Layout() {
         })}
       </nav>
 
-      <div className="border-t border-white/10 p-3 space-y-2.5">
+      <div className="shrink-0 border-t border-white/10 p-3 space-y-2.5">
         <div className="rounded-xl bg-white/5 p-3">
           <div className="truncate text-xs font-bold text-white">{profile?.fullName || profile?.email}</div>
           <div className="mt-1 flex items-center justify-between gap-1">
@@ -112,12 +112,14 @@ export default function Layout() {
   return (
     <div className="flex min-h-screen bg-slate-50">
       <IdleTimeoutGuard />
-      <aside className="hidden w-60 shrink-0 lg:block">{sidebarContent}</aside>
+      <aside className="hidden w-60 shrink-0 lg:sticky lg:top-0 lg:z-40 lg:block lg:h-screen lg:self-start lg:overflow-hidden">
+        {sidebarContent}
+      </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-          <div className="relative z-10 flex w-64 max-w-[82vw] flex-col">
+          <div className="relative z-10 flex h-full w-64 max-w-[82vw] flex-col">
             <button
               onClick={() => setMobileOpen(false)}
               className="absolute right-3 top-3 rounded-lg bg-white/10 p-1.5 text-white"
