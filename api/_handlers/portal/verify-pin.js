@@ -1,49 +1,49 @@
-﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { sha256Hex, safeEqualHex } from '../../_lib/crypto.js';
 import { sendJson } from '../../_lib/authMiddleware.js';
 
 /**
  * POST /api/portal/verify-pin
- * Cá»•ng dÃ nh cho KhÃ¡ch má»i ngoÃ i (khÃ´ng cáº§n tÃ i khoáº£n):
- * XÃ¡c thá»±c MÃ£ PIN riÃªng cá»§a cuá»™c há»p -> chá»‰ tráº£ vá» thÃ´ng tin cÆ¡ báº£n vÃ  danh sÃ¡ch TÃ€I LIá»†U THÆ¯á»œNG
- * (tuyá»‡t Ä‘á»‘i khÃ´ng tráº£ TÃ i liá»‡u ná»™i bá»™).
+ * Cổng dành cho Khách mời ngoài (không cần tài khoản):
+ * Xác thực Mã PIN riêng của cuộc họp -> chỉ trả về thông tin cơ bản và danh sách TÀI LIỆU THƯỜNG
+ * (tuyệt đối không trả Tài liệu nội bộ).
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
+    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
     const { meetingId, pinCode } = req.body || {};
     if (!meetingId || !pinCode) {
-      return sendJson(res, 400, { error: 'Vui lÃ²ng nháº­p Ä‘áº§y Ä‘á»§ mÃ£ cuá»™c há»p vÃ  MÃ£ PIN.' });
+      return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ mã cuộc họp và Mã PIN.' });
     }
 
     const { db } = getFirebaseAdmin();
     const meetingRef = db.collection('meetings').doc(String(meetingId));
     const meetingSnap = await meetingRef.get();
     if (!meetingSnap.exists) {
-      return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y cuá»™c há»p.' });
+      return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
     }
 
     const m = meetingSnap.data();
     if (m.bookingStatus !== 'approved' && m.bookingStatus !== 'relocated') {
-      return sendJson(res, 403, { error: 'Cuá»™c há»p nÃ y chÆ°a Ä‘Æ°á»£c phÃª duyá»‡t hoáº·c Ä‘Ã£ bá»‹ thu há»“i.' });
+      return sendJson(res, 403, { error: 'Cuộc họp này chưa được phê duyệt hoặc đã bị thu hồi.' });
     }
 
     if (m.paperless?.status === 'closed') {
       return sendJson(res, 403, {
-        error: 'Cuá»™c há»p Ä‘Ã£ Ä‘Ã³ng. ToÃ n bá»™ liÃªn káº¿t tÃ i liá»‡u vÃ  cá»•ng Ä‘iá»ƒm danh Ä‘Ã£ Ä‘Æ°á»£c thu há»“i.',
+        error: 'Cuộc họp đã đóng. Toàn bộ liên kết tài liệu và cổng điểm danh đã được thu hồi.',
         closed: true,
       });
     }
 
     const providedHash = sha256Hex(String(pinCode).trim());
     if (!m.paperless?.pinHash || !safeEqualHex(providedHash, m.paperless.pinHash)) {
-      return sendJson(res, 401, { error: 'MÃ£ PIN khÃ´ng chÃ­nh xÃ¡c. Vui lÃ²ng kiá»ƒm tra láº¡i Giáº¥y má»i hoáº·c liÃªn há»‡ VÄƒn phÃ²ng.' });
+      return sendJson(res, 401, { error: 'Mã PIN không chính xác. Vui lòng kiểm tra lại Giấy mời hoặc liên hệ Văn phòng.' });
     }
 
-    // CHá»ˆ láº¥y TÃ i liá»‡u thÆ°á»ng Ä‘ang má»Ÿ chia sáº»
+    // CHỈ lấy Tài liệu thường đang mở chia sẻ
     const docsSnap = await meetingRef
       .collection('documents')
       .where('securityLevel', '==', 'public_meeting')
@@ -64,7 +64,7 @@ export default async function handler(req, res) {
     });
 
     const settingsSnap = await db.collection('system_settings').doc('default').get();
-    const orgName = settingsSnap.exists ? settingsSnap.data().orgName : 'á»¦Y BAN NHÃ‚N DÃ‚N PHÆ¯á»œNG BÃŒNH THá»šI';
+    const orgName = settingsSnap.exists ? settingsSnap.data().orgName : 'ỦY BAN NHÂN DÂN PHƯỜNG BÌNH THỚI';
     const beforeMin = settingsSnap.exists ? (settingsSnap.data().attendanceWindowBeforeMin ?? 30) : 30;
     const afterMin = settingsSnap.exists ? (settingsSnap.data().attendanceWindowAfterMin ?? 20) : 20;
 
@@ -104,7 +104,6 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('[portal/verify-pin]', err);
-    return sendJson(res, 500, { error: err.message || 'Lá»—i xÃ¡c thá»±c MÃ£ PIN cuá»™c há»p.' });
+    return sendJson(res, 500, { error: err.message || 'Lỗi xác thực Mã PIN cuộc họp.' });
   }
 }
-

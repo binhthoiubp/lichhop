@@ -1,13 +1,13 @@
-﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 
 /**
  * POST /api/auth/session-logout
- * Há»§y ngay phiÃªn 2FA trÃªn Firestore khi ngÆ°á»i dÃ¹ng Ä‘Äƒng xuáº¥t hoáº·c bá»‹ khÃ³a tá»± Ä‘á»™ng sau 15 phÃºt khÃ´ng tÆ°Æ¡ng tÃ¡c.
+ * Hủy ngay phiên 2FA trên Firestore khi người dùng đăng xuất hoặc bị khóa tự động sau 15 phút không tương tác.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
+    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
@@ -19,7 +19,6 @@ export default async function handler(req, res) {
     return sendJson(res, 200, { success: true });
   } catch (err) {
     console.error('[auth/session-logout]', err);
-    return sendJson(res, 500, { error: err.message || 'Lá»—i há»§y phiÃªn.' });
+    return sendJson(res, 500, { error: err.message || 'Lỗi hủy phiên.' });
   }
 }
-

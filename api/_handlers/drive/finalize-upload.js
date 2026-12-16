@@ -1,16 +1,16 @@
-﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { getDriveClient } from '../../_lib/driveClient.js';
 import { requireAuth, canUserManageMeeting, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
 
 /**
  * POST /api/drive/finalize-upload
- * HoÃ n táº¥t lÆ°u metadata tÃ i liá»‡u (Ã¡p dá»¥ng cÆ¡ cháº¿ Báº£o vá»‡ kÃ©p: ThÆ°á»ng -> Anyone View; Ná»™i bá»™ -> Restricted)
- * hoáº·c xÃ³a tÃ i liá»‡u khá»i Drive & Firestore (action = 'delete').
+ * Hoàn tất lưu metadata tài liệu (áp dụng cơ chế Bảo vệ kép: Thường -> Anyone View; Nội bộ -> Restricted)
+ * hoặc xóa tài liệu khỏi Drive & Firestore (action = 'delete').
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
+    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
@@ -19,32 +19,32 @@ export default async function handler(req, res) {
 
     const { user } = ctx;
     const { action = 'finalize', meetingId, docId } = req.body || {};
-    if (!meetingId) return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ cuá»™c há»p.' });
+    if (!meetingId) return sendJson(res, 400, { error: 'Thiếu mã cuộc họp.' });
 
     const { db, FieldValue } = getFirebaseAdmin();
     const meetingRef = db.collection('meetings').doc(meetingId);
     const meetingSnap = await meetingRef.get();
-    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y cuá»™c há»p.' });
+    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
 
     const meeting = meetingSnap.data();
     if (!canUserManageMeeting(user, meeting)) {
-      return sendJson(res, 403, { error: 'Báº¡n khÃ´ng cÃ³ quyá»n quáº£n lÃ½ tÃ i liá»‡u cá»§a cuá»™c há»p nÃ y.' });
+      return sendJson(res, 403, { error: 'Bạn không có quyền quản lý tài liệu của cuộc họp này.' });
     }
 
     const { drive } = getDriveClient();
 
-    // ===== XÃ“A TÃ€I LIá»†U =====
+    // ===== XÓA TÀI LIỆU =====
     if (action === 'delete') {
-      if (!docId) return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ tÃ i liá»‡u cáº§n xÃ³a.' });
+      if (!docId) return sendJson(res, 400, { error: 'Thiếu mã tài liệu cần xóa.' });
       const docRef = meetingRef.collection('documents').doc(docId);
       const docSnap = await docRef.get();
-      if (!docSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y tÃ i liá»‡u.' });
+      if (!docSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy tài liệu.' });
       const docData = docSnap.data();
 
       try {
         await drive.files.delete({ fileId: docData.driveFileId });
       } catch (e) {
-        console.warn('[drive/delete] Bá» qua lá»—i xÃ³a file Drive:', e.message);
+        console.warn('[drive/delete] Bỏ qua lỗi xóa file Drive:', e.message);
       }
 
       await docRef.delete();
@@ -53,27 +53,27 @@ export default async function handler(req, res) {
         actor: user,
         targetCollection: `meetings/${meetingId}/documents`,
         targetId: docId,
-        summary: `XÃ³a tÃ i liá»‡u "${docData.title}" khá»i cuá»™c há»p "${meeting.title}"`,
+        summary: `Xóa tài liệu "${docData.title}" khỏi cuộc họp "${meeting.title}"`,
         beforeData: { title: docData.title, securityLevel: docData.securityLevel, driveFileId: docData.driveFileId },
       });
 
       return sendJson(res, 200, { success: true });
     }
 
-    // ===== HOÃ€N Táº¤T UPLOAD & PHÃ‚N LOáº I Báº¢O Vá»† KÃ‰P =====
+    // ===== HOÀN TẤT UPLOAD & PHÂN LOẠI BẢO VỆ KÉP =====
     const { driveFileId, title, fileName, mimeType, sizeBytes = 0, securityLevel = 'public_meeting' } = req.body || {};
     if (!driveFileId || !title || !fileName) {
-      return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ tá»‡p Drive hoáº·c tiÃªu Ä‘á» tÃ i liá»‡u.' });
+      return sendJson(res, 400, { error: 'Thiếu mã tệp Drive hoặc tiêu đề tài liệu.' });
     }
     if (!['public_meeting', 'internal_only'].includes(securityLevel)) {
-      return sendJson(res, 400, { error: 'Má»©c Ä‘á»™ báº£o máº­t tÃ i liá»‡u khÃ´ng há»£p lá»‡.' });
+      return sendJson(res, 400, { error: 'Mức độ bảo mật tài liệu không hợp lệ.' });
     }
 
     let anyonePermissionId = null;
     let driveShareStatus = 'restricted';
 
     if (securityLevel === 'public_meeting') {
-      // TÃ i liá»‡u thÆ°á»ng: chia sáº» "Chá»‰ xem theo link" Ä‘á»ƒ khÃ¡ch má»i ngoÃ i xem trá»±c tiáº¿p trÃªn trÃ¬nh nhÃºng
+      // Tài liệu thường: chia sẻ "Chỉ xem theo link" để khách mời ngoài xem trực tiếp trên trình nhúng
       const permRes = await drive.permissions.create({
         fileId: driveFileId,
         requestBody: {
@@ -108,14 +108,13 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: `meetings/${meetingId}/documents`,
       targetId: newDocRef.id,
-      summary: `Táº£i lÃªn tÃ i liá»‡u "${title.trim()}" (${securityLevel === 'internal_only' ? 'Ná»™i bá»™' : 'ThÆ°á»ng'}) cho cuá»™c há»p "${meeting.title}"`,
+      summary: `Tải lên tài liệu "${title.trim()}" (${securityLevel === 'internal_only' ? 'Nội bộ' : 'Thường'}) cho cuộc họp "${meeting.title}"`,
       afterData: { driveFileId, securityLevel, driveShareStatus },
     });
 
     return sendJson(res, 200, { success: true, docId: newDocRef.id, driveShareStatus });
   } catch (err) {
     console.error('[drive/finalize-upload]', err);
-    return sendJson(res, 500, { error: err.message || 'Lá»—i lÆ°u thÃ´ng tin tÃ i liá»‡u.' });
+    return sendJson(res, 500, { error: err.message || 'Lỗi lưu thông tin tài liệu.' });
   }
 }
-

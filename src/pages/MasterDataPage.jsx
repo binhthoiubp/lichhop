@@ -6,6 +6,8 @@ import { apiRequest } from '../services/apiClient';
 import { useAuth } from '../contexts/AuthContext';
 import { isValidVnPhone10 } from '../utils/phoneMask';
 
+const normalizeKey = (str) => String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
 const STAFF_GROUP_LABELS = {
   ubnd_leader: 'Lãnh đạo UBND phường',
   vp_leader: 'Lãnh đạo Văn phòng',
@@ -92,6 +94,15 @@ export default function MasterDataPage() {
       setError('Số điện thoại phải đúng 10 chữ số Việt Nam (VD: 0901234567).');
       return;
     }
+    if (staffForm.phone) {
+      const dupPhoneEntry = Object.entries(privatePhones).find(
+        ([sid, p]) => sid !== editingId && String(p || '').replace(/\D/g, '') === staffForm.phone
+      );
+      if (dupPhoneEntry) {
+        setError(`Số điện thoại "${staffForm.phone}" đã được gắn cho một cán bộ khác trong danh mục.`);
+        return;
+      }
+    }
     try {
       const unitObj = units.find((u) => u.id === staffForm.unitId);
       await apiRequest('/api/admin/master-data', {
@@ -119,6 +130,12 @@ export default function MasterDataPage() {
     e.preventDefault();
     setError('');
     setSuccess('');
+    const locName = String(locForm.name || '').trim();
+    const dupLoc = locations.find((l) => l.id !== editingId && normalizeKey(l.name) === normalizeKey(locName));
+    if (dupLoc) {
+      setError(`Phòng họp / địa điểm "${locName}" đã tồn tại trong danh mục.`);
+      return;
+    }
     try {
       await apiRequest('/api/admin/master-data', {
         method: 'POST',
@@ -136,6 +153,18 @@ export default function MasterDataPage() {
     e.preventDefault();
     setError('');
     setSuccess('');
+    const unitCode = String(unitForm.code || '').trim().toUpperCase();
+    const unitName = String(unitForm.name || '').trim();
+    const dupCode = units.find((u) => u.id !== editingId && normalizeKey(u.code) === normalizeKey(unitCode));
+    if (dupCode) {
+      setError(`Mã đơn vị "${unitCode}" đã tồn tại trong danh mục (${dupCode.name}).`);
+      return;
+    }
+    const dupName = units.find((u) => u.id !== editingId && normalizeKey(u.name) === normalizeKey(unitName));
+    if (dupName) {
+      setError(`Tên đơn vị "${unitName}" đã tồn tại trong danh mục (Mã: ${dupName.code}).`);
+      return;
+    }
     try {
       await apiRequest('/api/admin/master-data', {
         method: 'POST',
@@ -153,6 +182,12 @@ export default function MasterDataPage() {
     e.preventDefault();
     setError('');
     setSuccess('');
+    const signerLabel = String(signerForm.label || '').trim();
+    const dupSigner = signers.find((sg) => sg.id !== editingId && normalizeKey(sg.label) === normalizeKey(signerLabel));
+    if (dupSigner) {
+      setError(`Thẩm quyền ký "${signerLabel}" đã tồn tại trong danh mục.`);
+      return;
+    }
     try {
       await apiRequest('/api/admin/master-data', {
         method: 'POST',

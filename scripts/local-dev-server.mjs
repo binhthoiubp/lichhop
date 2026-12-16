@@ -870,11 +870,31 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { success: true });
       }
       if (action === 'upsert') {
+        const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
         const docId = id || `${targetCollection}_${Date.now()}`;
         const isEdit = Boolean(id);
+        const existingAll = listCollection(targetCollection).filter((x) => x.id !== docId);
+
+        if (targetCollection === 'master_units') {
+          const dupCode = existingAll.find((x) => norm(x.data.code) === norm(payload.code));
+          if (dupCode) return sendJson(res, 409, { error: `Mã đơn vị "${String(payload.code).toUpperCase()}" đã tồn tại (${dupCode.data.name}).` });
+          const dupName = existingAll.find((x) => norm(x.data.name) === norm(payload.name));
+          if (dupName) return sendJson(res, 409, { error: `Tên đơn vị "${payload.name}" đã tồn tại.` });
+        } else if (targetCollection === 'master_locations') {
+          const dupLoc = existingAll.find((x) => norm(x.data.name) === norm(payload.name));
+          if (dupLoc) return sendJson(res, 409, { error: `Phòng họp / địa điểm "${payload.name}" đã tồn tại.` });
+        } else if (targetCollection === 'master_signers') {
+          const dupSg = existingAll.find((x) => norm(x.data.label) === norm(payload.label));
+          if (dupSg) return sendJson(res, 409, { error: `Thẩm quyền ký "${payload.label}" đã tồn tại.` });
+        }
+
         if (targetCollection === 'master_staff') {
           const phone = String(payload.phone || '').replace(/\D/g, '');
           if (phone && !isValidVnPhone10(phone)) return sendJson(res, 400, { error: 'SĐT phải đúng 10 chữ số.' });
+          if (phone) {
+            const dupP = listCollection('master_staff_private').find((x) => x.id !== docId && x.data.phone === phone);
+            if (dupP) return sendJson(res, 409, { error: `Số điện thoại "${phone}" đã được gắn cho một cán bộ khác.` });
+          }
           const prev = isEdit ? getDoc(`master_staff/${docId}`) : null;
           setDoc(`master_staff/${docId}`, {
             fullName: payload.fullName,

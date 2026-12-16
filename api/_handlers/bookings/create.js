@@ -1,17 +1,17 @@
-﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { encryptText, generatePin6, generateRandomHex, sha256Hex } from '../../_lib/crypto.js';
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
 
 /**
  * POST /api/bookings/create
- * ÄÆ¡n vá»‹ trá»±c thuá»™c Ä‘Äƒng kÃ½ mÆ°á»£n PhÃ²ng há»p ná»™i bá»™ cho cuá»™c há»p riÃªng (khÃ´ng cÃ³ LÃ£nh Ä‘áº¡o UBND dá»±).
- * LÆ°u tráº¡ng thÃ¡i 'pending' chá» VÄƒn phÃ²ng/Admin duyá»‡t; kiá»ƒm tra cháº·n cá»©ng trÃ¹ng phÃ²ng ná»™i bá»™ ngay khi táº¡o.
- * Lá»‹ch nÃ y mang sourceType = 'unit_booking' -> KHÃ”NG in vÃ o Word Lá»‹ch tuáº§n ThÆ°á»ng trá»±c UBND.
+ * Đơn vị trực thuộc đăng ký mượn Phòng họp nội bộ cho cuộc họp riêng (không có Lãnh đạo UBND dự).
+ * Lưu trạng thái 'pending' chờ Văn phòng/Admin duyệt; kiểm tra chặn cứng trùng phòng nội bộ ngay khi tạo.
+ * Lịch này mang sourceType = 'unit_booking' -> KHÔNG in vào Word Lịch tuần Thường trực UBND.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
+    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
@@ -43,25 +43,25 @@ export default async function handler(req, res) {
     } = req.body || {};
 
     if (!weekKey || !date || !session || !startIso || !endIso || !title || !locationId) {
-      return sendJson(res, 400, { error: 'Vui lÃ²ng Ä‘iá»n Ä‘áº§y Ä‘á»§ PhÃ²ng há»p ná»™i bá»™, NgÃ y, Khung giá» vÃ  Ná»™i dung cuá»™c há»p.' });
+      return sendJson(res, 400, { error: 'Vui lòng điền đầy đủ Phòng họp nội bộ, Ngày, Khung giờ và Nội dung cuộc họp.' });
     }
 
     const startMs = Date.parse(startIso);
     const endMs = Date.parse(endIso);
     if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
-      return sendJson(res, 400, { error: 'Giá» káº¿t thÃºc pháº£i sau giá» báº¯t Ä‘áº§u.' });
+      return sendJson(res, 400, { error: 'Giờ kết thúc phải sau giờ bắt đầu.' });
     }
 
     if (meetingFormat === 'hybrid' && !onlineInfo?.meetingUrl?.trim()) {
-      return sendJson(res, 400, { error: 'Há»p Káº¿t há»£p báº¯t buá»™c pháº£i nháº­p ÄÆ°á»ng dáº«n (Link) há»p trá»±c tuyáº¿n.' });
+      return sendJson(res, 400, { error: 'Họp Kết hợp bắt buộc phải nhập Đường dẫn (Link) họp trực tuyến.' });
     }
 
     const { db, FieldValue, Timestamp } = getFirebaseAdmin();
 
-    // Äáº£m báº£o Ä‘á»‹a Ä‘iá»ƒm chá»n lÃ  PhÃ²ng há»p ná»™i bá»™
+    // Đảm bảo địa điểm chọn là Phòng họp nội bộ
     const locSnap = await db.collection('master_locations').doc(locationId).get();
     if (!locSnap.exists || locSnap.data().type !== 'internal_room') {
-      return sendJson(res, 400, { error: 'Chá»‰ Ä‘Æ°á»£c Ä‘Äƒng kÃ½ mÆ°á»£n cÃ¡c PhÃ²ng há»p ná»™i bá»™ cá»§a cÆ¡ quan.' });
+      return sendJson(res, 400, { error: 'Chỉ được đăng ký mượn các Phòng họp nội bộ của cơ quan.' });
     }
 
     const result = await db.runTransaction(async (tx) => {
@@ -164,7 +164,7 @@ export default async function handler(req, res) {
     if (result.conflict) {
       return sendJson(res, 409, {
         code: 'ROOM_CONFLICT',
-        error: 'CHáº¶N Cá»¨NG: PhÃ²ng há»p nÃ y Ä‘Ã£ cÃ³ lá»‹ch Ä‘áº·t hoáº·c Ä‘ang chá» duyá»‡t trong khung giá» báº¡n chá»n.',
+        error: 'CHẶN CỨNG: Phòng họp này đã có lịch đặt hoặc đang chờ duyệt trong khung giờ bạn chọn.',
         conflicts: result.conflicts,
       });
     }
@@ -174,13 +174,12 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: 'meetings',
       targetId: result.id,
-      summary: `ÄÆ¡n vá»‹ ${user.unitName || user.fullName} gá»­i yÃªu cáº§u mÆ°á»£n ${locSnap.data().name} (${date} ${startTimeLabel}-${endTimeLabel})`,
+      summary: `Đơn vị ${user.unitName || user.fullName} gửi yêu cầu mượn ${locSnap.data().name} (${date} ${startTimeLabel}-${endTimeLabel})`,
     });
 
     return sendJson(res, 200, { success: true, id: result.id });
   } catch (err) {
     console.error('[bookings/create]', err);
-    return sendJson(res, 500, { error: err.message || 'Lá»—i gá»­i Ä‘Äƒng kÃ½ phÃ²ng há»p.' });
+    return sendJson(res, 500, { error: err.message || 'Lỗi gửi đăng ký phòng họp.' });
   }
 }
-

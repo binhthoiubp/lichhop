@@ -1,16 +1,16 @@
-﻿import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
+import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { getDriveClient } from '../../_lib/driveClient.js';
 import { requireAuth, canUserReadInternalDocs, sendJson } from '../../_lib/authMiddleware.js';
 
 /**
  * GET /api/drive/view-internal?meetingId=...&docId=...
- * Stream TÃ i liá»‡u ná»™i bá»™ (Restricted trÃªn Drive) vá» trÃ¬nh xem PDF.js / Image Viewer ná»™i bá»™
- * sau khi xÃ¡c thá»±c Firebase ID Token + 2FA + phÃ¢n quyá»n cuá»™c há»p.
- * Giáº£i quyáº¿t triá»‡t Ä‘á»ƒ lá»—i cháº·n third-party cookie trÃªn Safari iOS/Mobile vÃ  khÃ´ng lá»™ link Drive gá»‘c.
+ * Stream Tài liệu nội bộ (Restricted trên Drive) về trình xem PDF.js / Image Viewer nội bộ
+ * sau khi xác thực Firebase ID Token + 2FA + phân quyền cuộc họp.
+ * Giải quyết triệt để lỗi chặn third-party cookie trên Safari iOS/Mobile và không lộ link Drive gốc.
  */
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
-    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
+    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
@@ -20,12 +20,12 @@ export default async function handler(req, res) {
     const { user } = ctx;
     const { meetingId, docId } = req.query || {};
     if (!meetingId || !docId) {
-      return sendJson(res, 400, { error: 'Thiáº¿u mÃ£ cuá»™c há»p hoáº·c mÃ£ tÃ i liá»‡u.' });
+      return sendJson(res, 400, { error: 'Thiếu mã cuộc họp hoặc mã tài liệu.' });
     }
 
     const { db } = getFirebaseAdmin();
     const meetingSnap = await db.collection('meetings').doc(String(meetingId)).get();
-    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y cuá»™c há»p.' });
+    if (!meetingSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
 
     const meeting = meetingSnap.data();
     const docSnap = await db
@@ -34,17 +34,17 @@ export default async function handler(req, res) {
       .collection('documents')
       .doc(String(docId))
       .get();
-    if (!docSnap.exists) return sendJson(res, 404, { error: 'KhÃ´ng tÃ¬m tháº¥y tÃ i liá»‡u.' });
+    if (!docSnap.exists) return sendJson(res, 404, { error: 'Không tìm thấy tài liệu.' });
 
     const docData = docSnap.data();
     if (docData.securityLevel === 'internal_only' && !canUserReadInternalDocs(user, meeting)) {
-      return sendJson(res, 403, { error: 'Báº¡n khÃ´ng thuá»™c danh sÃ¡ch Ä‘Æ°á»£c phÃ¢n quyá»n xem TÃ i liá»‡u ná»™i bá»™ nÃ y.' });
+      return sendJson(res, 403, { error: 'Bạn không thuộc danh sách được phân quyền xem Tài liệu nội bộ này.' });
     }
 
-    // Cáº£nh bÃ¡o dung lÆ°á»£ng response Vercel Hobby (~4.5MB)
+    // Cảnh báo dung lượng response Vercel Hobby (~4.5MB)
     if (docData.sizeBytes && docData.sizeBytes > 4.2 * 1024 * 1024) {
       return sendJson(res, 413, {
-        error: 'TÃ i liá»‡u ná»™i bá»™ vÆ°á»£t quÃ¡ 4MB khÃ´ng thá»ƒ truyá»n trá»±c tiáº¿p qua proxy miá»…n phÃ­. Vui lÃ²ng nÃ©n PDF â‰¤ 4MB trÆ°á»›c khi táº£i lÃªn.',
+        error: 'Tài liệu nội bộ vượt quá 4MB không thể truyền trực tiếp qua proxy miễn phí. Vui lòng nén PDF ≤ 4MB trước khi tải lên.',
       });
     }
 
@@ -62,7 +62,6 @@ export default async function handler(req, res) {
     return res.end(buf);
   } catch (err) {
     console.error('[drive/view-internal]', err);
-    return sendJson(res, 500, { error: err.message || 'KhÃ´ng thá»ƒ táº£i ná»™i dung tÃ i liá»‡u ná»™i bá»™.' });
+    return sendJson(res, 500, { error: err.message || 'Không thể tải nội dung tài liệu nội bộ.' });
   }
 }
-

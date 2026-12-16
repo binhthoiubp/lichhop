@@ -1,15 +1,15 @@
-﻿import * as OTPAuth from 'otpauth';
+import * as OTPAuth from 'otpauth';
 import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { encryptText } from '../../_lib/crypto.js';
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 
 /**
  * POST /api/auth/2fa-setup
- * Sinh mÃ£ bÃ­ máº­t TOTP táº¡m thá»i (mÃ£ hÃ³a AES-256-GCM lÆ°u trÃªn server) vÃ  tráº£ otpauth URI Ä‘á»ƒ quÃ©t báº±ng Google Authenticator.
+ * Sinh mã bí mật TOTP tạm thời (mã hóa AES-256-GCM lưu trên server) và trả otpauth URI để quét bằng Google Authenticator.
  */
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return sendJson(res, 405, { error: 'PhÆ°Æ¡ng thá»©c khÃ´ng Ä‘Æ°á»£c há»— trá»£.' });
+    return sendJson(res, 405, { error: 'Phương thức không được hỗ trợ.' });
   }
 
   try {
@@ -19,7 +19,7 @@ export default async function handler(req, res) {
     const { user } = ctx;
     if (user.twoFactorEnabled) {
       return sendJson(res, 400, {
-        error: 'TÃ i khoáº£n Ä‘Ã£ kÃ­ch hoáº¡t 2FA. Náº¿u máº¥t thiáº¿t bá»‹, vui lÃ²ng liÃªn há»‡ Admin Ä‘á»ƒ Ä‘áº·t láº¡i 2FA.',
+        error: 'Tài khoản đã kích hoạt 2FA. Nếu mất thiết bị, vui lòng liên hệ Admin để đặt lại 2FA.',
       });
     }
 
@@ -55,7 +55,6 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('[2fa-setup]', err);
-    return sendJson(res, 500, { error: err.message || 'Lá»—i khá»Ÿi táº¡o xÃ¡c thá»±c 2 lá»›p (2FA).' });
+    return sendJson(res, 500, { error: err.message || 'Lỗi khởi tạo xác thực 2 lớp (2FA).' });
   }
 }
-
