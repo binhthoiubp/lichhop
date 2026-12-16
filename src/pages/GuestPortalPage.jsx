@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense, lazy } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Building2,
@@ -22,7 +22,7 @@ import {
   getGuestLocalCheckIn,
   markGuestCheckedInLocally,
 } from '../utils/deviceFingerprint';
-import DocumentViewer from '../components/DocumentViewer';
+const DocumentViewer = lazy(() => import('../components/DocumentViewer'));
 import QrScannerModal from '../components/QrScannerModal';
 
 export default function GuestPortalPage() {
@@ -279,7 +279,9 @@ export default function GuestPortalPage() {
               })}
             </div>
             <div className="lg:col-span-8">
-              <DocumentViewer meetingId={meetingId} document={selectedDoc} />
+              <Suspense fallback={<div className="card p-8 text-center text-xs text-slate-400">Đang tải trình xem tài liệu...</div>}>
+                <DocumentViewer meetingId={meetingId} document={selectedDoc} />
+              </Suspense>
             </div>
           </div>
         )}

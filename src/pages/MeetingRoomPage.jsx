@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, Suspense, lazy } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
 import {
@@ -32,7 +32,7 @@ import { exportAttendanceExcel } from '../services/excelExporter';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { formatDateVn, formatTimestampVn } from '../utils/dateUtils';
-import DocumentViewer from '../components/DocumentViewer';
+const DocumentViewer = lazy(() => import('../components/DocumentViewer'));
 import QrScannerModal from '../components/QrScannerModal';
 import InvitationExportModal from '../components/InvitationExportModal';
 
@@ -448,7 +448,9 @@ export default function MeetingRoomPage() {
           </div>
 
           <div className="lg:col-span-8">
-            <DocumentViewer meetingId={meetingId} document={selectedDoc} />
+            <Suspense fallback={<div className="card p-8 text-center text-xs text-slate-400">Đang tải trình xem tài liệu...</div>}>
+              <DocumentViewer meetingId={meetingId} document={selectedDoc} />
+            </Suspense>
           </div>
         </div>
       )}
