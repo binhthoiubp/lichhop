@@ -856,7 +856,15 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/admin/master-data' && req.method === 'POST') {
       const ctx = parseBearerUser(req);
       if (!ctx || ctx.user.role !== 'admin') return sendJson(res, 403, { error: 'Chỉ Admin có quyền.' });
-      const { action, targetCollection, id, payload = {}, orderedIds = [] } = await readJsonBody(req);
+      const {
+        action,
+        targetCollection,
+        id,
+        payload = {},
+        orderedIds = [],
+        items = [],
+        updateExisting = false,
+      } = await readJsonBody(req);
       if (action === 'save_settings') {
         setDoc('system_settings/default', { ...payload, updatedAt: tsObj(), updatedBy: ctx.user.uid }, true);
         addAudit(ctx.user, 'SETTINGS_UPDATED', 'system_settings', 'default', `Cập nhật Cài đặt Hệ thống (${payload.orgName})`);
@@ -878,6 +886,56 @@ const server = http.createServer(async (req, res) => {
         });
         addAudit(ctx.user, 'MASTER_DATA_CHANGED', targetCollection, 'reorder', `Sắp xếp lại thứ tự ${targetCollection} (${orderedIds.length} mục)`);
         return sendJson(res, 200, { success: true });
+      }
+      if (action === 'bulk_import_staff' && targetCollection === 'master_staff') {
+        const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        let created = 0;
+        let updated = 0;
+        let skipped = 0;
+        const allStaff = listCollection('master_staff');
+        const allPriv = listCollection('master_staff_private');
+        const phoneMap = new Map(allPriv.map((x) => [String(x.data.phone || '').replace(/\D/g, ''), x.id]));
+        const nameMap = new Map(allStaff.map((x) => [`${norm(x.data.fullName)}|${norm(x.data.shortTitle)}`, x.id]));
+
+        for (const item of items) {
+          const fullName = String(item?.fullName || '').trim();
+          const shortTitle = String(item?.shortTitle || '').trim();
+          const fullTitle = String(item?.fullTitle || '').trim();
+          const phone = String(item?.phone || '').replace(/\D/g, '');
+          if (!fullName || !shortTitle || !fullTitle || (phone && !isValidVnPhone10(phone))) {
+            skipped += 1;
+            continue;
+          }
+          const ntKey = `${norm(fullName)}|${norm(shortTitle)}`;
+          const matchedId = (phone && phoneMap.get(phone)) || nameMap.get(ntKey) || null;
+          if (matchedId && !updateExisting) {
+            skipped += 1;
+            continue;
+          }
+          const docId = matchedId || `master_staff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const prev = matchedId ? getDoc(`master_staff/${docId}`) : null;
+          setDoc(`master_staff/${docId}`, {
+            fullName,
+            shortTitle,
+            fullTitle,
+            unitId: item?.unitId || null,
+            unitName: item?.unitName || '',
+            staffGroup: item?.staffGroup || 'other_unit',
+            phoneMasked: phone ? maskPhone(phone) : prev?.phoneMasked || '',
+            isLeader: Boolean(item?.isLeader),
+            order: Number(item?.order) || prev?.order || 10,
+            isActive: true,
+          }, true);
+          if (phone) {
+            setDoc(`master_staff_private/${docId}`, { staffId: docId, phone, updatedAt: tsObj() }, true);
+            phoneMap.set(phone, docId);
+          }
+          nameMap.set(ntKey, docId);
+          if (matchedId) updated += 1;
+          else created += 1;
+        }
+        addAudit(ctx.user, 'MASTER_DATA_CHANGED', 'master_staff', 'bulk_import', `Import Excel cán bộ: thêm ${created}, cập nhật ${updated}, bỏ qua ${skipped}`);
+        return sendJson(res, 200, { success: true, created, updated, skipped, errors: [] });
       }
       if (action === 'upsert') {
         const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();

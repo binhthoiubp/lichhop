@@ -1,11 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { collection, getDocs, orderBy, query } from 'firebase/firestore';
-import { Database, Plus, Trash2, Eye, EyeOff, Edit3, Save, X, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import {
+  Database,
+  Plus,
+  Trash2,
+  Eye,
+  EyeOff,
+  Edit3,
+  Save,
+  X,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
+  FileSpreadsheet,
+  Upload,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+} from 'lucide-react';
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
 import { useAuth } from '../contexts/AuthContext';
 import { isValidVnPhone10 } from '../utils/phoneMask';
 import { sortStaffList, sortStaffByHierarchyOnly } from '../utils/staffSort';
+import { downloadStaffImportTemplate, parseStaffExcelFile } from '../utils/staffExcel';
 
 const normalizeKey = (str) => String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -40,6 +58,12 @@ export default function MasterDataPage() {
   const [locForm, setLocForm] = useState(EMPTY_LOC);
   const [unitForm, setUnitForm] = useState(EMPTY_UNIT);
   const [signerForm, setSignerForm] = useState(EMPTY_SIGNER);
+
+  // Import Excel danh mục Cán bộ
+  const excelInputRef = useRef(null);
+  const [importPreview, setImportPreview] = useState(null); // { fileName, rows, summary }
+  const [updateExistingOnImport, setUpdateExistingOnImport] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
 
   const loadAll = async () => {
     setError('');
@@ -259,6 +283,59 @@ export default function MasterDataPage() {
     }
   };
 
+  const handlePickExcelFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    setSuccess('');
+    try {
+      const parsed = await parseStaffExcelFile(file, {
+        units,
+        existingStaff: staff,
+        privatePhones,
+      });
+      setUpdateExistingOnImport(false);
+      setImportPreview({ fileName: file.name, ...parsed });
+    } catch (err) {
+      setError(err.message || 'Không đọc được file Excel.');
+    }
+  };
+
+  const handleConfirmImportExcel = async () => {
+    if (!importPreview) return;
+    const rowsToSend = importPreview.rows.filter(
+      (r) => r.status === 'valid' || (updateExistingOnImport && r.status === 'duplicate_existing')
+    );
+    if (rowsToSend.length === 0) {
+      setError('Không có dòng hợp lệ nào để import.');
+      return;
+    }
+    setImportingExcel(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await apiRequest('/api/admin/master-data', {
+        method: 'POST',
+        body: {
+          action: 'bulk_import_staff',
+          targetCollection: 'master_staff',
+          updateExisting: updateExistingOnImport,
+          items: rowsToSend.map((r) => r.data),
+        },
+      });
+      setImportPreview(null);
+      setSuccess(
+        `Đã import Excel thành công: thêm mới ${res.created || 0}, cập nhật ${res.updated || 0}, bỏ qua ${res.skipped || 0} & ghi Audit Log.`
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Import Excel thất bại.');
+    } finally {
+      setImportingExcel(false);
+    }
+  };
+
   const handleDelete = async (targetCollection, id) => {
     if (!window.confirm('Xác nhận xóa mục danh mục này?')) return;
     try {
@@ -408,7 +485,36 @@ export default function MasterDataPage() {
           <div className="card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-xs">
               <span className="font-bold text-slate-700">Danh sách Cán bộ</span>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => downloadStaffImportTemplate(units)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+                      title="Tải file Excel mẫu có sẵn bảng mã Đơn vị & Nhóm chức vụ"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      Tải file Excel mẫu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => excelInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-gov-200 bg-gov-50 px-2.5 py-1 font-semibold text-gov-800 hover:bg-gov-100"
+                      title="Nhập nhanh hàng loạt cán bộ/lãnh đạo từ file Excel (.xlsx, .xls, .csv)"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Import Excel
+                    </button>
+                    <input
+                      ref={excelInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={handlePickExcelFile}
+                    />
+                  </>
+                )}
                 {isAdmin && staff.length > 1 && (
                   <button
                     type="button"
@@ -757,6 +863,162 @@ export default function MasterDataPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XEM TRƯỚC & XÁC NHẬN IMPORT EXCEL CÁN BỘ */}
+      {importPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+                  <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
+                  Xem trước Import Excel — Cán bộ / Lãnh đạo
+                </h2>
+                <p className="text-xs text-slate-500">Tệp: {importPreview.fileName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportPreview(null)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50 px-5 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-slate-200 px-2.5 py-1 font-bold text-slate-800">
+                  Tổng: {importPreview.summary.total} dòng
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Hợp lệ mới: {importPreview.summary.validNew}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-800">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Đã có trong hệ thống: {importPreview.summary.existingMatches}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-1 font-bold text-red-700">
+                  <XCircle className="h-3.5 w-3.5" />
+                  Lỗi (bỏ qua): {importPreview.summary.errors}
+                </span>
+              </div>
+
+              {importPreview.summary.existingMatches > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={updateExistingOnImport}
+                    onChange={(e) => setUpdateExistingOnImport(e.target.checked)}
+                  />
+                  Cập nhật đè {importPreview.summary.existingMatches} cán bộ đã tồn tại
+                </label>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                <thead className="sticky top-0 bg-slate-100 font-bold text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2 text-center">Dòng</th>
+                    <th className="px-3 py-2">Họ và tên</th>
+                    <th className="px-3 py-2">Viết tắt / Đầy đủ</th>
+                    <th className="px-3 py-2">Đơn vị</th>
+                    <th className="px-3 py-2">Nhóm chức vụ</th>
+                    <th className="px-3 py-2">SĐT</th>
+                    <th className="px-3 py-2">Trạng thái kiểm tra</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {importPreview.rows.map((r) => (
+                    <tr
+                      key={r.rowNumber}
+                      className={
+                        r.status === 'error'
+                          ? 'bg-red-50/70'
+                          : r.status === 'duplicate_existing'
+                          ? 'bg-amber-50/60'
+                          : 'hover:bg-slate-50'
+                      }
+                    >
+                      <td className="px-3 py-2 text-center font-mono text-slate-500">{r.rowNumber}</td>
+                      <td className="px-3 py-2 font-bold text-slate-900">{r.data.fullName || '—'}</td>
+                      <td className="px-3 py-2">
+                        <div className="font-semibold text-slate-800">{r.data.shortTitle || '—'}</div>
+                        <div className="text-[11px] text-slate-500">{r.data.fullTitle || '—'}</div>
+                      </td>
+                      <td className="px-3 py-2">{r.data.unitName || '—'}</td>
+                      <td className="px-3 py-2">{STAFF_GROUP_LABELS[r.data.staffGroup] || r.data.staffGroup}</td>
+                      <td className="px-3 py-2 font-mono">{r.data.phone || '—'}</td>
+                      <td className="px-3 py-2">
+                        {r.status === 'valid' && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">
+                            <CheckCircle2 className="h-3 w-3" /> Sẵn sàng thêm mới
+                          </span>
+                        )}
+                        {r.status === 'duplicate_existing' && (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
+                              <AlertTriangle className="h-3 w-3" />
+                              {updateExistingOnImport ? 'Sẽ cập nhật đè' : 'Bỏ qua (đã có)'}
+                            </span>
+                            <div className="text-[11px] text-amber-800">{r.matchReason}</div>
+                          </div>
+                        )}
+                        {r.status === 'error' && (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-700">
+                              <XCircle className="h-3 w-3" /> Lỗi dữ liệu
+                            </span>
+                            <div className="text-[11px] text-red-700">{r.issues.join('; ')}</div>
+                          </div>
+                        )}
+                        {r.warnings.length > 0 && (
+                          <div className="mt-0.5 text-[11px] text-slate-500">Lưu ý: {r.warnings.join('; ')}</div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <p className="text-xs text-slate-500">
+                Các dòng lỗi sẽ tự động được bỏ qua. Sau khi import, danh sách tự động sắp theo thứ tự CT → PCT.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={importingExcel}
+                  onClick={() => setImportPreview(null)}
+                  className="btn-secondary py-2 text-xs"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    importingExcel ||
+                    importPreview.summary.validNew + (updateExistingOnImport ? importPreview.summary.existingMatches : 0) ===
+                      0
+                  }
+                  onClick={handleConfirmImportExcel}
+                  className="btn-primary py-2 text-xs"
+                >
+                  <Upload className="h-4 w-4" />
+                  {importingExcel
+                    ? 'Đang import...'
+                    : `Xác nhận Import (${
+                        importPreview.summary.validNew +
+                        (updateExistingOnImport ? importPreview.summary.existingMatches : 0)
+                      } cán bộ)`}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

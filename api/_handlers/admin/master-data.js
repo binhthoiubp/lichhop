@@ -27,7 +27,15 @@ export default async function handler(req, res) {
     if (!ctx) return;
 
     const { user } = ctx;
-    const { action, targetCollection, id = null, payload = {}, orderedIds = [] } = req.body || {};
+    const {
+      action,
+      targetCollection,
+      id = null,
+      payload = {},
+      orderedIds = [],
+      items = [],
+      updateExisting = false,
+    } = req.body || {};
     const { db, FieldValue } = getFirebaseAdmin();
 
     // ===== 1. CẬP NHẬT CÀI ĐẶT HỆ THỐNG ĐỘNG =====
@@ -114,6 +122,180 @@ export default async function handler(req, res) {
       });
 
       return sendJson(res, 200, { success: true });
+    }
+
+    if (action === 'bulk_import_staff' && targetCollection === 'master_staff') {
+      if (!Array.isArray(items) || items.length === 0) {
+        return sendJson(res, 400, { error: 'Danh sách cán bộ cần import đang trống.' });
+      }
+      if (items.length > 500) {
+        return sendJson(res, 400, { error: 'Mỗi lần import tối đa 500 cán bộ.' });
+      }
+
+      const VALID_GROUPS = new Set([
+        'ubnd_leader',
+        'vp_leader',
+        'ttpvhcc_leader',
+        'ncth_vp_staff',
+        'ttpvhcc_staff',
+        'other_unit',
+      ]);
+
+      const [staffSnap, privSnap, unitsSnap] = await Promise.all([
+        db.collection('master_staff').get(),
+        db.collection('master_staff_private').get(),
+        db.collection('master_units').get(),
+      ]);
+
+      const existingStaffById = new Map();
+      const existingByNameTitle = new Map();
+      let existingMaxOrder = 0;
+      let allSameDefault = true;
+
+      staffSnap.docs.forEach((d) => {
+        const data = d.data();
+        existingStaffById.set(d.id, data);
+        const ntKey = `${normalizeKey(data.fullName)}|${normalizeKey(data.shortTitle)}`;
+        existingByNameTitle.set(ntKey, d.id);
+        const ord = Number(data.order) || 10;
+        if (ord !== 10) allSameDefault = false;
+        if (ord > existingMaxOrder) existingMaxOrder = ord;
+      });
+
+      const phoneOwner = new Map();
+      privSnap.docs.forEach((d) => {
+        const p = String(d.data().phone || '').replace(/\D/g, '');
+        if (p) phoneOwner.set(p, d.id);
+      });
+
+      const unitLookup = [];
+      unitsSnap.docs.forEach((d) => {
+        const u = d.data();
+        unitLookup.push({
+          id: d.id,
+          name: u.name || '',
+          keys: [normalizeKey(u.code), normalizeKey(u.name), normalizeKey(u.shortName)].filter(Boolean),
+        });
+      });
+
+      const ops = [];
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      const errors = [];
+      let nextAutoOrder = allSameDefault ? 10 : existingMaxOrder + 1;
+
+      items.forEach((raw, idx) => {
+        const fullName = String(raw?.fullName || '').trim();
+        const shortTitle = String(raw?.shortTitle || '').trim();
+        const fullTitle = String(raw?.fullTitle || '').trim();
+        if (!fullName || !shortTitle || !fullTitle) {
+          skipped += 1;
+          errors.push(`Mục #${idx + 1}: Thiếu Họ tên / Chức danh viết tắt / Chức danh đầy đủ.`);
+          return;
+        }
+
+        const phone = String(raw?.phone || '').replace(/\D/g, '');
+        if (phone && !isValidVnPhone10(phone)) {
+          skipped += 1;
+          errors.push(`Mục #${idx + 1} (${fullName}): Số điện thoại "${phone}" không hợp lệ.`);
+          return;
+        }
+
+        const staffGroup = VALID_GROUPS.has(raw?.staffGroup) ? raw.staffGroup : 'other_unit';
+        const isLeaderGroup = ['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(staffGroup);
+
+        let unitId = raw?.unitId || null;
+        let unitName = String(raw?.unitName || '').trim();
+        if (!unitId && unitName) {
+          const uKey = normalizeKey(unitName);
+          const matchedU = unitLookup.find((u) => u.keys.includes(uKey));
+          if (matchedU) {
+            unitId = matchedU.id;
+            unitName = matchedU.name;
+          }
+        }
+
+        const ntKey = `${normalizeKey(fullName)}|${normalizeKey(shortTitle)}`;
+        const phoneExistingId = phone ? phoneOwner.get(phone) : null;
+        const nameExistingId = existingByNameTitle.get(ntKey) || null;
+        const matchedId = phoneExistingId || nameExistingId;
+
+        // Tránh trường hợp SĐT thuộc về 1 người khác với người trùng họ tên
+        if (phoneExistingId && nameExistingId && phoneExistingId !== nameExistingId) {
+          skipped += 1;
+          errors.push(`Mục #${idx + 1} (${fullName}): SĐT ${phone} đã thuộc cán bộ khác trong hệ thống.`);
+          return;
+        }
+
+        if (matchedId && !updateExisting) {
+          skipped += 1;
+          return;
+        }
+
+        const ref = matchedId ? db.collection('master_staff').doc(matchedId) : db.collection('master_staff').doc();
+        const before = matchedId ? existingStaffById.get(matchedId) : null;
+
+        let orderVal = Number(raw?.order);
+        if (!Number.isFinite(orderVal) || orderVal <= 0) {
+          orderVal = matchedId ? Number(before?.order) || 10 : nextAutoOrder;
+          if (!matchedId && !allSameDefault) nextAutoOrder += 1;
+        }
+
+        const staffData = {
+          fullName,
+          shortTitle,
+          fullTitle,
+          unitId: unitId || null,
+          unitName,
+          staffGroup,
+          phoneMasked: phone ? maskPhone(phone) : before?.phoneMasked || '',
+          isLeader: raw?.isLeader !== undefined ? Boolean(raw.isLeader) : isLeaderGroup,
+          order: orderVal,
+          isActive: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+
+        ops.push({ ref, staffData, phone, staffId: ref.id });
+
+        if (matchedId) {
+          updated += 1;
+        } else {
+          created += 1;
+        }
+        existingStaffById.set(ref.id, staffData);
+        existingByNameTitle.set(ntKey, ref.id);
+        if (phone) phoneOwner.set(phone, ref.id);
+      });
+
+      // Commit theo từng đợt tối đa 200 cán bộ (= tối đa 400 ghi / batch, an toàn dưới giới hạn 500 của Firestore)
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const chunk = ops.slice(i, i + CHUNK_SIZE);
+        const batch = db.batch();
+        chunk.forEach(({ ref, staffData, phone, staffId }) => {
+          batch.set(ref, staffData, { merge: true });
+          if (phone) {
+            batch.set(
+              db.collection('master_staff_private').doc(staffId),
+              { staffId, phone, updatedAt: FieldValue.serverTimestamp() },
+              { merge: true }
+            );
+          }
+        });
+        await batch.commit();
+      }
+
+      await writeAuditLog(req, {
+        action: 'MASTER_DATA_CHANGED',
+        actor: user,
+        targetCollection: 'master_staff',
+        targetId: 'bulk_import',
+        summary: `Import Excel danh mục Cán bộ: thêm mới ${created}, cập nhật ${updated}, bỏ qua ${skipped}`,
+        afterData: { created, updated, skipped },
+      });
+
+      return sendJson(res, 200, { success: true, created, updated, skipped, errors });
     }
 
     if (action === 'upsert') {
