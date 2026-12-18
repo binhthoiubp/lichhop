@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { formatDateVn, getIsoWeekKey } from '../utils/dateUtils';
+import { formatDateVn, getIsoWeekKey, getTodayIsoVn } from '../utils/dateUtils';
 
 export default function DashboardPage() {
   const { profile, isLeaderOrAdmin, isOffice } = useAuth();
@@ -27,7 +27,7 @@ export default function DashboardPage() {
   useEffect(() => {
     (async () => {
       try {
-        const todayIso = new Date().toISOString().slice(0, 10);
+        const todayIso = getTodayIsoVn();
         const weekKey = getIsoWeekKey(new Date());
 
         const [weekSnap, pendingSnap] = await Promise.all([
@@ -73,7 +73,7 @@ export default function DashboardPage() {
     })();
   }, []);
 
-  const todayVn = formatDateVn(new Date().toISOString().slice(0, 10));
+  const todayVn = formatDateVn(getTodayIsoVn());
 
   return (
     <div className="space-y-6">

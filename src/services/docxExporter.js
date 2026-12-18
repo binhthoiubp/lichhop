@@ -419,7 +419,7 @@ export async function exportBatchInvitationsDocx({
     type: 'blob',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
-  saveAs(blob, `GiayMoi_${meeting.date}_${invitees.length}trang.docx`);
+  saveAs(blob, `GiayMoi_${formatDateVn(meeting.date).replace(/\//g, '-')}_${invitees.length}trang.docx`);
 
   if (actor?.uid) {
     try {
@@ -500,7 +500,7 @@ export async function exportAttendanceDocx({ meeting, attendanceList, settings, 
     type: 'blob',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
-  saveAs(blob, `DiemDanh_${meeting.date}.docx`);
+  saveAs(blob, `DiemDanh_${formatDateVn(meeting.date).replace(/\//g, '-')}.docx`);
 
   if (actor?.uid) {
     try {

@@ -3,6 +3,11 @@ import { encryptText, generatePin6, generateRandomHex, sha256Hex } from '../../_
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
 
+function fmtDateVn(iso) {
+  const [y, m, d] = String(iso || '').split('-');
+  return y && m && d ? `${d}/${m}/${y}` : String(iso || '');
+}
+
 /**
  * POST /api/bookings/create
  * Đơn vị trực thuộc đăng ký mượn Phòng họp nội bộ cho cuộc họp riêng (không có Lãnh đạo UBND dự).
@@ -174,7 +179,7 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: 'meetings',
       targetId: result.id,
-      summary: `Đơn vị ${user.unitName || user.fullName} gửi yêu cầu mượn ${locSnap.data().name} (${date} ${startTimeLabel}-${endTimeLabel})`,
+      summary: `Đơn vị ${user.unitName || user.fullName} gửi yêu cầu mượn ${locSnap.data().name} (${fmtDateVn(date)} ${startTimeLabel}-${endTimeLabel})`,
     });
 
     return sendJson(res, 200, { success: true, id: result.id });

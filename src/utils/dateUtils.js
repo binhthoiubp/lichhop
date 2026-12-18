@@ -38,6 +38,44 @@ export function formatDateVn(isoDateStr) {
   return `${pad2(d)}/${pad2(m)}/${y}`;
 }
 
+/**
+ * Trả về ngày hôm nay dạng YYYY-MM-DD theo múi giờ địa phương Việt Nam (tránh lệch ngày UTC trước 7g sáng).
+ */
+export function getTodayIsoVn() {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+/**
+ * Phân tích chuỗi ngày Việt Nam (dd/MM/yyyy, dd-MM-yyyy, ddMMyyyy) về chuẩn nội bộ YYYY-MM-DD.
+ * Trả về null nếu không hợp lệ.
+ */
+export function parseDateVnToIso(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+  let d;
+  let m;
+  let y;
+  const sepMatch = raw.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
+  if (sepMatch) {
+    d = Number(sepMatch[1]);
+    m = Number(sepMatch[2]);
+    y = Number(sepMatch[3]);
+  } else if (/^\d{8}$/.test(raw)) {
+    d = Number(raw.slice(0, 2));
+    m = Number(raw.slice(2, 4));
+    y = Number(raw.slice(4, 8));
+  } else {
+    return null;
+  }
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const check = new Date(y, m - 1, d);
+  if (check.getFullYear() !== y || check.getMonth() !== m - 1 || check.getDate() !== d) {
+    return null;
+  }
+  return `${y}-${pad2(m)}-${pad2(d)}`;
+}
+
 export function formatTimeHHgmm(hhmm) {
   if (!hhmm) return '';
   const clean = String(hhmm).trim();

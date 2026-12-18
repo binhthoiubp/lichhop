@@ -2,6 +2,11 @@ import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
 
+function fmtDateVn(iso) {
+  const [y, m, d] = String(iso || '').split('-');
+  return y && m && d ? `${d}/${m}/${y}` : String(iso || '');
+}
+
 /**
  * POST /api/bookings/action
  * Xử lý phê duyệt, từ chối, hủy, ĐIỀU CHUYỂN phòng hoặc THU HỒI phòng ưu tiên cho lịch đột xuất UBND.
@@ -95,7 +100,7 @@ export default async function handler(req, res) {
         return {
           auditAction: 'BOOKING_APPROVED',
           before: m,
-          summary: `Duyệt đăng ký ${m.locationName} cho ${m.ownerUnitName} (${m.date} ${m.startTimeLabel})`,
+          summary: `Duyệt đăng ký ${m.locationName} cho ${m.ownerUnitName} (${fmtDateVn(m.date)} ${m.startTimeLabel})`,
         };
       }
 
@@ -141,7 +146,7 @@ export default async function handler(req, res) {
         return {
           auditAction: 'BOOKING_PREEMPTED',
           before: m,
-          summary: `Thu hồi ưu tiên ${m.locationName} từ ${m.ownerUnitName} (${m.date} ${m.startTimeLabel})`,
+          summary: `Thu hồi ưu tiên ${m.locationName} từ ${m.ownerUnitName} (${fmtDateVn(m.date)} ${m.startTimeLabel})`,
         };
       }
 

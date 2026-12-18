@@ -18,6 +18,8 @@ import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
 import { sortStaffList } from '../utils/staffSort';
 import { useSettings } from '../contexts/SettingsContext';
+import VnDateInput from '../components/VnDateInput';
+import VnTimeInput from '../components/VnTimeInput';
 import {
   buildVnIsoDateTime,
   formatTimeHHgmm,
@@ -427,35 +429,29 @@ export default function ScheduleFormPage() {
         {/* Ngày & Khung giờ */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày *</label>
-            <input
-              type="date"
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Ngày (dd/mm/yyyy) *</label>
+            <VnDateInput
               required
-              className="input-field"
               value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
+              onChange={(iso) => setForm({ ...form, date: iso })}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Từ giờ *</label>
-            <input
-              type="time"
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Từ giờ (24g) *</label>
+            <VnTimeInput
               required
-              className="input-field"
               value={form.startTimeHHmm}
-              onChange={(e) =>
-                setForm({ ...form, startTimeHHmm: e.target.value, session: inferSessionFromTime(e.target.value) })
+              onChange={(hhmm) =>
+                setForm({ ...form, startTimeHHmm: hhmm, session: inferSessionFromTime(hhmm) })
               }
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Đến giờ *</label>
-            <input
-              type="time"
+            <label className="mb-1 block text-xs font-semibold text-slate-600">Đến giờ (24g) *</label>
+            <VnTimeInput
               required
-              className="input-field"
               value={form.endTimeHHmm}
-              onChange={(e) => setForm({ ...form, endTimeHHmm: e.target.value })}
+              onChange={(hhmm) => setForm({ ...form, endTimeHHmm: hhmm })}
             />
           </div>
           <div>

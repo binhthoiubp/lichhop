@@ -3,6 +3,11 @@ import { encryptText, generatePin6, generateRandomHex, sha256Hex } from '../../_
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
 
+function fmtDateVn(iso) {
+  const [y, m, d] = String(iso || '').split('-');
+  return y && m && d ? `${d}/${m}/${y}` : String(iso || '');
+}
+
 /**
  * POST /api/schedules/save
  * Tạo, sửa hoặc xóa bản ghi Lịch công tác tuần Thường trực UBND (sourceType = 'ubnd_weekly').
@@ -46,7 +51,7 @@ export default async function handler(req, res) {
         actor: user,
         targetCollection: 'meetings',
         targetId: meetingId,
-        summary: `Xóa bản ghi lịch tuần: ${oldData.title} (${oldData.date})`,
+        summary: `Xóa bản ghi lịch tuần: ${oldData.title} (${fmtDateVn(oldData.date)})`,
         beforeData: { title: oldData.title, date: oldData.date, startTimeLabel: oldData.startTimeLabel },
       });
       return sendJson(res, 200, { success: true });
@@ -340,7 +345,7 @@ export default async function handler(req, res) {
       actor: user,
       targetCollection: 'meetings',
       targetId: result.id,
-      summary: `${result.isCreate ? 'Tạo mới' : 'Cập nhật'} lịch tuần ${weekKey}: ${title} (${date} ${startTimeLabel})`,
+      summary: `${result.isCreate ? 'Tạo mới' : 'Cập nhật'} lịch tuần ${weekKey}: ${title} (${fmtDateVn(date)} ${startTimeLabel})`,
       afterData: { weekKey, date, startTimeLabel, locationName, meetingFormat },
     });
 

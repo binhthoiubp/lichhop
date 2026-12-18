@@ -23,8 +23,11 @@ import {
   formatDateVn,
   formatTimeHHgmm,
   getIsoWeekKey,
+  getTodayIsoVn,
   inferSessionFromTime,
 } from '../utils/dateUtils';
+import VnDateInput from '../components/VnDateInput';
+import VnTimeInput from '../components/VnTimeInput';
 
 const STATUS_BADGES = {
   pending: { label: 'Chờ duyệt', cls: 'bg-amber-100 text-amber-800' },
@@ -50,7 +53,7 @@ export default function RoomBookingsPage() {
   const [filterRoomId, setFilterRoomId] = useState('');
 
   const [form, setForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: getTodayIsoVn(),
     startTimeHHmm: '08:30',
     endTimeHHmm: '10:30',
     locationId: '',
@@ -401,12 +404,10 @@ export default function RoomBookingsPage() {
                   </option>
                 ))}
               </select>
-              <input
-                type="date"
+              <VnDateInput
                 required
-                className="input-field"
                 value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                onChange={(iso) => setForm({ ...form, date: iso })}
               />
 
               {/* Khung giờ đã kín ngay khi chọn Phòng + Ngày */}
@@ -431,20 +432,22 @@ export default function RoomBookingsPage() {
                 )}
               </div>
 
-              <input
-                type="time"
-                required
-                className="input-field"
-                value={form.startTimeHHmm}
-                onChange={(e) => setForm({ ...form, startTimeHHmm: e.target.value })}
-              />
-              <input
-                type="time"
-                required
-                className="input-field"
-                value={form.endTimeHHmm}
-                onChange={(e) => setForm({ ...form, endTimeHHmm: e.target.value })}
-              />
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-500">Từ giờ (24g) *</label>
+                <VnTimeInput
+                  required
+                  value={form.startTimeHHmm}
+                  onChange={(hhmm) => setForm({ ...form, startTimeHHmm: hhmm })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-500">Đến giờ (24g) *</label>
+                <VnTimeInput
+                  required
+                  value={form.endTimeHHmm}
+                  onChange={(hhmm) => setForm({ ...form, endTimeHHmm: hhmm })}
+                />
+              </div>
               <input
                 className="input-field col-span-2"
                 placeholder="Người chủ trì đơn vị"
