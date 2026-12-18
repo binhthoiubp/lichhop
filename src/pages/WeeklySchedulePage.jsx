@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
+import { sortStaffList } from '../utils/staffSort';
 import { exportWeeklyScheduleDocx } from '../services/docxExporter';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -105,7 +106,7 @@ export default function WeeklySchedulePage() {
           return (a.startTimeLabel || '').localeCompare(b.startTimeLabel || '');
         });
       setMeetings(list);
-      setStaff(sSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setStaff(sortStaffList(sSnap.docs.map((d) => ({ id: d.id, ...d.data() }))));
       setLocations(lSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
       setSigners(sgSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
     } catch (err) {

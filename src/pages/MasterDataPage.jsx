@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { collection, getDocs, orderBy, query } from 'firebase/firestore';
-import { Database, Plus, Trash2, Eye, EyeOff, Edit3, Save, X } from 'lucide-react';
+import { Database, Plus, Trash2, Eye, EyeOff, Edit3, Save, X, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
 import { useAuth } from '../contexts/AuthContext';
 import { isValidVnPhone10 } from '../utils/phoneMask';
+import { sortStaffList, sortStaffByHierarchyOnly } from '../utils/staffSort';
 
 const normalizeKey = (str) => String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -17,7 +18,7 @@ const STAFF_GROUP_LABELS = {
   other_unit: 'Phòng chuyên môn khác',
 };
 
-const EMPTY_STAFF = { fullName: '', shortTitle: '', fullTitle: '', unitId: '', staffGroup: 'other_unit', phone: '', isLeader: false, order: 10 };
+const EMPTY_STAFF = { fullName: '', shortTitle: '', fullTitle: '', unitId: '', staffGroup: 'other_unit', phone: '', isLeader: false, order: '' };
 const EMPTY_LOC = { name: '', type: 'internal_room', address: '', capacity: 30, order: 10 };
 const EMPTY_UNIT = { code: '', name: '', shortName: '', order: 10 };
 const EMPTY_SIGNER = { label: '', headingLinesText: 'TL. CHỦ TỊCH\nCHÁNH VĂN PHÒNG', signerFullName: '', order: 10 };
@@ -49,7 +50,7 @@ export default function MasterDataPage() {
         getDocs(query(collection(db, 'master_units'), orderBy('order', 'asc'))),
         getDocs(query(collection(db, 'master_signers'), orderBy('order', 'asc'))),
       ]);
-      setStaff(sSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setStaff(sortStaffList(sSnap.docs.map((d) => ({ id: d.id, ...d.data() }))));
       setLocations(lSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
       setUnits(uSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
       setSigners(sgSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
@@ -105,6 +106,11 @@ export default function MasterDataPage() {
     }
     try {
       const unitObj = units.find((u) => u.id === staffForm.unitId);
+      let resolvedOrder = Number(staffForm.order);
+      if (!Number.isFinite(resolvedOrder) || resolvedOrder <= 0) {
+        const allSameDefault = staff.length === 0 || staff.every((s) => Number(s.order || 10) === 10);
+        resolvedOrder = allSameDefault ? 10 : Math.max(0, ...staff.map((s) => Number(s.order) || 0)) + 1;
+      }
       await apiRequest('/api/admin/master-data', {
         method: 'POST',
         body: {
@@ -113,6 +119,7 @@ export default function MasterDataPage() {
           id: editingId,
           payload: {
             ...staffForm,
+            order: resolvedOrder,
             unitName: unitObj?.name || '',
             keepExistingPhone: Boolean(editingId && !staffForm.phone && privatePhones[editingId]),
           },
@@ -208,6 +215,44 @@ export default function MasterDataPage() {
       });
       setSuccess(editingId ? 'Đã cập nhật thẩm quyền ký & ghi Audit Log.' : 'Đã thêm thẩm quyền ký & ghi Audit Log.');
       cancelEdit();
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleMoveItem = async (targetCollection, list, index, direction) => {
+    const nextIdx = index + direction;
+    if (nextIdx < 0 || nextIdx >= list.length) return;
+    setError('');
+    setSuccess('');
+    const reordered = [...list];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(nextIdx, 0, moved);
+    const orderedIds = reordered.map((item) => item.id);
+    try {
+      await apiRequest('/api/admin/master-data', {
+        method: 'POST',
+        body: { action: 'reorder', targetCollection, orderedIds },
+      });
+      setSuccess('Đã cập nhật thứ tự hiển thị & ghi Audit Log.');
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleAutoSortStaff = async () => {
+    if (staff.length < 2) return;
+    setError('');
+    setSuccess('');
+    const sorted = sortStaffByHierarchyOnly(staff);
+    try {
+      await apiRequest('/api/admin/master-data', {
+        method: 'POST',
+        body: { action: 'reorder', targetCollection: 'master_staff', orderedIds: sorted.map((s) => s.id) },
+      });
+      setSuccess('Đã sắp xếp tự động theo cấp bậc hành chính (CT → PCT → Chánh VP → ...) & lưu thứ tự.');
       await loadAll();
     } catch (err) {
       setError(err.message);
@@ -330,15 +375,28 @@ export default function MasterDataPage() {
                 value={staffForm.phone}
                 onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
               />
-              <div className="flex items-center justify-between gap-2 sm:col-span-3">
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={staffForm.isLeader}
-                    onChange={(e) => setStaffForm({ ...staffForm, isLeader: e.target.checked })}
-                  />
-                  Kiểm tra trùng lịch Lãnh đạo
-                </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-3">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={staffForm.isLeader}
+                      onChange={(e) => setStaffForm({ ...staffForm, isLeader: e.target.checked })}
+                    />
+                    Kiểm tra trùng lịch Lãnh đạo
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                    <span>STT:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      className="input-field w-24 py-1 text-xs"
+                      placeholder="Tự động"
+                      value={staffForm.order}
+                      onChange={(e) => setStaffForm({ ...staffForm, order: e.target.value })}
+                    />
+                  </label>
+                </div>
                 <button type="submit" className="btn-primary py-2 text-xs">
                   {editingId ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                   {editingId ? 'Lưu sửa' : 'Thêm'}
@@ -348,22 +406,36 @@ export default function MasterDataPage() {
           )}
 
           <div className="card overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-xs">
               <span className="font-bold text-slate-700">Danh sách Cán bộ</span>
-              {isOffice && (
-                <button
-                  onClick={() => setShowPhones((v) => !v)}
-                  className="inline-flex items-center gap-1 font-semibold text-gov-700 hover:underline"
-                >
-                  {showPhones ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  {showPhones ? 'Che SĐT' : 'Hiện đủ SĐT'}
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                {isAdmin && staff.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleAutoSortStaff}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                    title="Tự động sắp xếp Chủ tịch -> Phó Chủ tịch -> Chánh VP -> Phó CVP -> Chuyên viên"
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5 text-gov-700" />
+                    Sắp theo chức vụ (CT → PCT)
+                  </button>
+                )}
+                {isOffice && (
+                  <button
+                    onClick={() => setShowPhones((v) => !v)}
+                    className="inline-flex items-center gap-1 font-semibold text-gov-700 hover:underline"
+                  >
+                    {showPhones ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {showPhones ? 'Che SĐT' : 'Hiện đủ SĐT'}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
                 <thead className="bg-slate-50 font-bold text-slate-600">
                   <tr>
+                    <th className="w-14 px-3 py-2.5 text-center">STT</th>
                     <th className="px-4 py-2.5">Họ và tên</th>
                     <th className="px-4 py-2.5">Nhóm chức vụ</th>
                     <th className="px-4 py-2.5">Viết tắt / Đầy đủ</th>
@@ -373,8 +445,9 @@ export default function MasterDataPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {staff.map((s) => (
+                  {staff.map((s, idx) => (
                     <tr key={s.id} className={editingId === s.id ? 'bg-gov-50' : 'hover:bg-slate-50'}>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
                       <td className="px-4 py-2.5 font-bold text-slate-900">{s.fullName}</td>
                       <td className="px-4 py-2.5">
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
@@ -392,6 +465,24 @@ export default function MasterDataPage() {
                       {isAdmin && (
                         <td className="px-4 py-2.5 text-right space-x-1 whitespace-nowrap">
                           <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveItem('master_staff', staff, idx, -1)}
+                            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                            title="Đưa lên trên"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === staff.length - 1}
+                            onClick={() => handleMoveItem('master_staff', staff, idx, 1)}
+                            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                            title="Đưa xuống dưới"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
                             onClick={() => {
                               setEditingId(s.id);
                               setStaffForm({
@@ -402,7 +493,7 @@ export default function MasterDataPage() {
                                 staffGroup: s.staffGroup || 'other_unit',
                                 phone: privatePhones[s.id] || '',
                                 isLeader: Boolean(s.isLeader),
-                                order: s.order || 10,
+                                order: s.order || idx + 1,
                               });
                             }}
                             className="rounded-lg p-1.5 text-gov-700 hover:bg-gov-50"

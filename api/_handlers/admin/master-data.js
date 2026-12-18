@@ -27,7 +27,7 @@ export default async function handler(req, res) {
     if (!ctx) return;
 
     const { user } = ctx;
-    const { action, targetCollection, id = null, payload = {} } = req.body || {};
+    const { action, targetCollection, id = null, payload = {}, orderedIds = [] } = req.body || {};
     const { db, FieldValue } = getFirebaseAdmin();
 
     // ===== 1. CẬP NHẬT CÀI ĐẶT HỆ THỐNG ĐỘNG =====
@@ -89,6 +89,28 @@ export default async function handler(req, res) {
         targetId: id,
         summary: `Xóa mục "${before?.fullName || before?.name || before?.label || id}" khỏi ${targetCollection}`,
         beforeData: before,
+      });
+
+      return sendJson(res, 200, { success: true });
+    }
+
+    if (action === 'reorder') {
+      if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+        return sendJson(res, 400, { error: 'Danh sách sắp xếp thứ tự không hợp lệ.' });
+      }
+      const batch = db.batch();
+      orderedIds.forEach((docId, idx) => {
+        const ref = db.collection(targetCollection).doc(String(docId));
+        batch.set(ref, { order: idx + 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      });
+      await batch.commit();
+
+      await writeAuditLog(req, {
+        action: 'MASTER_DATA_CHANGED',
+        actor: user,
+        targetCollection,
+        targetId: 'reorder',
+        summary: `Sắp xếp lại thứ tự hiển thị danh mục ${targetCollection} (${orderedIds.length} mục)`,
       });
 
       return sendJson(res, 200, { success: true });

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
+import { sortStaffList } from '../utils/staffSort';
 import { useSettings } from '../contexts/SettingsContext';
 import {
   buildVnIsoDateTime,
@@ -88,7 +89,7 @@ export default function ScheduleFormPage() {
           getDocs(query(collection(db, 'master_locations'), orderBy('order', 'asc'))),
           getDocs(query(collection(db, 'master_units'), orderBy('order', 'asc'))),
         ]);
-        const sList = sSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const sList = sortStaffList(sSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
         const lList = lSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
         const uList = uSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
         setStaff(sList);

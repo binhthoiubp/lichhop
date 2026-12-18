@@ -5,6 +5,7 @@ import { db } from '../services/firebase';
 import { exportBatchInvitationsDocx } from '../services/docxExporter';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
+import { sortStaffList } from '../utils/staffSort';
 
 /**
  * Modal xuất Giấy mời đích danh hàng loạt — Kiểu A (1 file .docx duy nhất, ngắt trang sẵn).
@@ -52,7 +53,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
         const sgList = sgSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => s.isActive !== false);
         setSigners(sgList);
         if (sgList.length > 0) setSelectedSignerId(sgList[0].id);
-        setMasterStaff(stSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setMasterStaff(sortStaffList(stSnap.docs.map((d) => ({ id: d.id, ...d.data() }))));
         setMasterUnits(uSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
       } catch (e) {
         console.error(e);

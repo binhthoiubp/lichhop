@@ -856,7 +856,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/admin/master-data' && req.method === 'POST') {
       const ctx = parseBearerUser(req);
       if (!ctx || ctx.user.role !== 'admin') return sendJson(res, 403, { error: 'Chỉ Admin có quyền.' });
-      const { action, targetCollection, id, payload = {} } = await readJsonBody(req);
+      const { action, targetCollection, id, payload = {}, orderedIds = [] } = await readJsonBody(req);
       if (action === 'save_settings') {
         setDoc('system_settings/default', { ...payload, updatedAt: tsObj(), updatedBy: ctx.user.uid }, true);
         addAudit(ctx.user, 'SETTINGS_UPDATED', 'system_settings', 'default', `Cập nhật Cài đặt Hệ thống (${payload.orgName})`);
@@ -867,6 +867,16 @@ const server = http.createServer(async (req, res) => {
         deleteDoc(`${targetCollection}/${id}`);
         if (targetCollection === 'master_staff') deleteDoc(`master_staff_private/${id}`);
         addAudit(ctx.user, 'MASTER_DATA_CHANGED', targetCollection, id, `Xóa "${old?.fullName || old?.name || old?.label || id}" khỏi ${targetCollection}`);
+        return sendJson(res, 200, { success: true });
+      }
+      if (action === 'reorder') {
+        if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+          return sendJson(res, 400, { error: 'Danh sách sắp xếp thứ tự không hợp lệ.' });
+        }
+        orderedIds.forEach((docId, idx) => {
+          setDoc(`${targetCollection}/${docId}`, { order: idx + 1, updatedAt: tsObj() }, true);
+        });
+        addAudit(ctx.user, 'MASTER_DATA_CHANGED', targetCollection, 'reorder', `Sắp xếp lại thứ tự ${targetCollection} (${orderedIds.length} mục)`);
         return sendJson(res, 200, { success: true });
       }
       if (action === 'upsert') {

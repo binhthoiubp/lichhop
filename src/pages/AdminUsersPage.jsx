@@ -3,6 +3,7 @@ import { collection, getDocs, orderBy, query } from 'firebase/firestore';
 import { Users, UserPlus, RefreshCw, ShieldAlert, Lock, Unlock, KeyRound } from 'lucide-react';
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
+import { sortStaffList } from '../utils/staffSort';
 import { ROLE_LABELS } from '../contexts/AuthContext';
 
 export default function AdminUsersPage() {
@@ -36,7 +37,7 @@ export default function AdminUsersPage() {
       ]);
       setUsers(uSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
       setUnits(unitSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setStaffList(sSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setStaffList(sortStaffList(sSnap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     } catch (err) {
       setError(err.message);
     } finally {
