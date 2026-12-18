@@ -1,5 +1,6 @@
 import http from 'http';
 import crypto from 'crypto';
+import { sortStaffAutoAfterImport } from '../api/_lib/staffSort.js';
 import * as OTPAuth from 'otpauth';
 
 const PORT = Number(process.env.LOCAL_API_PORT || 3000);
@@ -934,7 +935,12 @@ const server = http.createServer(async (req, res) => {
           if (matchedId) updated += 1;
           else created += 1;
         }
-        addAudit(ctx.user, 'MASTER_DATA_CHANGED', 'master_staff', 'bulk_import', `Import Excel cán bộ: thêm ${created}, cập nhật ${updated}, bỏ qua ${skipped}`);
+        // Tự động sắp xếp lại toàn bộ danh mục Cán bộ sau khi Import
+        const sortedAll = sortStaffAutoAfterImport(listCollection('master_staff'));
+        sortedAll.forEach((entry, idx) => {
+          setDoc(`master_staff/${entry.id}`, { order: idx + 1 }, true);
+        });
+        addAudit(ctx.user, 'MASTER_DATA_CHANGED', 'master_staff', 'bulk_import', `Import Excel cán bộ & tự động sắp xếp: thêm ${created}, cập nhật ${updated}, bỏ qua ${skipped}`);
         return sendJson(res, 200, { success: true, created, updated, skipped, errors: [] });
       }
       if (action === 'upsert') {

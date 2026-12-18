@@ -2,6 +2,7 @@ import { getFirebaseAdmin } from '../../_lib/firebaseAdmin.js';
 import { isValidVnPhone10, maskPhone } from '../../_lib/crypto.js';
 import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
+import { sortStaffAutoAfterImport } from '../../_lib/staffSort.js';
 
 const ALLOWED_COLLECTIONS = ['master_staff', 'master_locations', 'master_units', 'master_signers'];
 
@@ -268,13 +269,48 @@ export default async function handler(req, res) {
         if (phone) phoneOwner.set(phone, ref.id);
       });
 
-      // Commit theo từng đợt tối đa 200 cán bộ (= tối đa 400 ghi / batch, an toàn dưới giới hạn 500 của Firestore)
+      // Tự động sắp xếp lại toàn bộ danh mục Cán bộ theo cấp bậc (CT -> PCT -> Chánh VP -> ...) và đánh lại STT 1..N
+      const allSorted = sortStaffAutoAfterImport(
+        Array.from(existingStaffById.entries()).map(([sid, data]) => ({ id: sid, data }))
+      );
+      const orderById = new Map();
+      allSorted.forEach((entry, idx) => {
+        orderById.set(entry.id, idx + 1);
+      });
+
+      const importedIdSet = new Set(ops.map((o) => o.staffId));
+      const writeJobs = [];
+
+      ops.forEach(({ ref, staffData, phone, staffId }) => {
+        writeJobs.push({
+          ref,
+          data: { ...staffData, order: orderById.get(staffId) || staffData.order },
+          phone,
+          staffId,
+        });
+      });
+
+      // Cập nhật lại STT cho các cán bộ đã có trước đó nếu thứ tự thay đổi sau khi ghép danh sách mới
+      allSorted.forEach(({ id: sid, data }) => {
+        if (importedIdSet.has(sid)) return;
+        const nextOrd = orderById.get(sid);
+        if (Number(data?.order) !== nextOrd) {
+          writeJobs.push({
+            ref: db.collection('master_staff').doc(sid),
+            data: { order: nextOrd, updatedAt: FieldValue.serverTimestamp() },
+            phone: '',
+            staffId: sid,
+          });
+        }
+      });
+
+      // Commit theo từng đợt tối đa 200 bản ghi (= tối đa 400 ghi / batch, an toàn dưới giới hạn 500 của Firestore)
       const CHUNK_SIZE = 200;
-      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
-        const chunk = ops.slice(i, i + CHUNK_SIZE);
+      for (let i = 0; i < writeJobs.length; i += CHUNK_SIZE) {
+        const chunk = writeJobs.slice(i, i + CHUNK_SIZE);
         const batch = db.batch();
-        chunk.forEach(({ ref, staffData, phone, staffId }) => {
-          batch.set(ref, staffData, { merge: true });
+        chunk.forEach(({ ref, data, phone, staffId }) => {
+          batch.set(ref, data, { merge: true });
           if (phone) {
             batch.set(
               db.collection('master_staff_private').doc(staffId),
@@ -291,8 +327,8 @@ export default async function handler(req, res) {
         actor: user,
         targetCollection: 'master_staff',
         targetId: 'bulk_import',
-        summary: `Import Excel danh mục Cán bộ: thêm mới ${created}, cập nhật ${updated}, bỏ qua ${skipped}`,
-        afterData: { created, updated, skipped },
+        summary: `Import Excel danh mục Cán bộ & tự động sắp xếp (${allSorted.length} cán bộ): thêm mới ${created}, cập nhật ${updated}, bỏ qua ${skipped}`,
+        afterData: { created, updated, skipped, totalSorted: allSorted.length },
       });
 
       return sendJson(res, 200, { success: true, created, updated, skipped, errors });
