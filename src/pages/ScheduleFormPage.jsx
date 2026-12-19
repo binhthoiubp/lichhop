@@ -83,9 +83,12 @@ export default function ScheduleFormPage() {
     wdUbndLeaderId: '',
     wdVpLeaderId: '',
     wdNcthIds: [],
+    wdNcthCustomText: '',
     // Sáng T7 TTHC (chỉ Lãnh đạo & Chuyên viên Văn phòng hoặc TTPVHCC)
     tthcSigningLeaderId: '',
     tthcReceivingStaffIds: [],
+    tthcVpCustomText: '',
+    tthcTtpvhccCustomText: '',
   });
 
   useEffect(() => {
@@ -149,8 +152,26 @@ export default function ScheduleFormPage() {
               wdUbndLeaderId: m.weekendDuty?.ubndLeaderId || '',
               wdVpLeaderId: m.weekendDuty?.vpLeaderId || '',
               wdNcthIds: (m.weekendDuty?.ncthDisplayList || []).map((x) => x.staffId).filter(Boolean),
+              wdNcthCustomText:
+                m.weekendDuty?.ncthCustomText ||
+                (m.weekendDuty?.ncthDisplayList || [])
+                  .filter((x) => !x.staffId && x.name)
+                  .map((x) => x.name)
+                  .join(', '),
               tthcSigningLeaderId: m.saturdayTthc?.signingLeaderId || '',
               tthcReceivingStaffIds: (m.saturdayTthc?.receivingStaffList || []).map((x) => x.staffId).filter(Boolean),
+              tthcVpCustomText:
+                m.saturdayTthc?.vpCustomText ||
+                (m.saturdayTthc?.receivingStaffList || [])
+                  .filter((x) => !x.staffId && x.name && (x.unitName || '').includes('Văn phòng'))
+                  .map((x) => x.name)
+                  .join(', '),
+              tthcTtpvhccCustomText:
+                m.saturdayTthc?.ttpvhccCustomText ||
+                (m.saturdayTthc?.receivingStaffList || [])
+                  .filter((x) => !x.staffId && x.name && (x.unitName || '').includes('TTPVHCC'))
+                  .map((x) => x.name)
+                  .join(', '),
             }));
           }
         }
@@ -162,12 +183,40 @@ export default function ScheduleFormPage() {
     })();
   }, [id]);
 
-  // Lọc chặt danh sách cán bộ theo nhóm chức vụ (Mục 3.2 điểm 3 & 4)
+  // Lọc chặt danh sách cán bộ theo nhóm chức vụ (hỗ trợ cả cán bộ đã gắn đúng đơn vị VP / TTPVHCC)
+  const unitCodeById = useMemo(() => {
+    const map = {};
+    units.forEach((u) => {
+      map[u.id] = String(u.code || '').trim().toUpperCase();
+    });
+    return map;
+  }, [units]);
+
   const ubndLeaders = useMemo(() => staff.filter((s) => s.staffGroup === 'ubnd_leader'), [staff]);
   const vpLeaders = useMemo(() => staff.filter((s) => s.staffGroup === 'vp_leader'), [staff]);
   const ttpvhccLeaders = useMemo(() => staff.filter((s) => s.staffGroup === 'ttpvhcc_leader'), [staff]);
-  const vpStaffList = useMemo(() => staff.filter((s) => s.staffGroup === 'ncth_vp_staff'), [staff]);
-  const ttpvhccStaffList = useMemo(() => staff.filter((s) => s.staffGroup === 'ttpvhcc_staff'), [staff]);
+  const vpStaffList = useMemo(
+    () =>
+      staff.filter((s) => {
+        if (s.staffGroup === 'ncth_vp_staff') return true;
+        if (['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(s.staffGroup)) return false;
+        const uCode = unitCodeById[s.unitId] || '';
+        const uName = String(s.unitName || '').toLowerCase();
+        return uCode === 'VP' || uName.includes('văn phòng');
+      }),
+    [staff, unitCodeById]
+  );
+  const ttpvhccStaffList = useMemo(
+    () =>
+      staff.filter((s) => {
+        if (s.staffGroup === 'ttpvhcc_staff') return true;
+        if (['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(s.staffGroup)) return false;
+        const uCode = unitCodeById[s.unitId] || '';
+        const uName = String(s.unitName || '').toLowerCase();
+        return uCode === 'TTPVHCC' || uName.includes('hành chính công') || uName.includes('ttpvhcc');
+      }),
+    [staff, unitCodeById]
+  );
 
   const addSubItem = () =>
     setForm((f) => ({
@@ -236,14 +285,25 @@ export default function ScheduleFormPage() {
       }
 
       // Lịch trực cuối tuần
+      const splitCustomNames = (raw) =>
+        String(raw || '')
+          .split(/[,;\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
       let weekendDuty = null;
       if (form.recordType === 'weekend_duty') {
         const ubndL = staff.find((s) => s.id === form.wdUbndLeaderId);
         const vpL = staff.find((s) => s.id === form.wdVpLeaderId);
-        const ncthList = form.wdNcthIds
+        const ncthFromMaster = form.wdNcthIds
           .map((sid) => staff.find((x) => x.id === sid))
           .filter(Boolean)
           .map((s) => ({ staffId: s.id, name: s.fullName, title: s.shortTitle }));
+        const ncthCustom = splitCustomNames(form.wdNcthCustomText).map((name) => ({
+          staffId: null,
+          name,
+          title: 'CV. VP',
+        }));
         weekendDuty = {
           ubndLeaderId: ubndL?.id || null,
           ubndLeaderName: ubndL?.fullName || '',
@@ -251,28 +311,44 @@ export default function ScheduleFormPage() {
           vpLeaderId: vpL?.id || null,
           vpLeaderName: vpL?.fullName || '',
           vpLeaderTitle: vpL?.shortTitle || '',
-          ncthDisplayList: ncthList,
+          ncthDisplayList: [...ncthFromMaster, ...ncthCustom],
+          ncthCustomText: form.wdNcthCustomText.trim(),
         };
       }
 
-      // Sáng Thứ Bảy giải quyết TTHC (chỉ VP hoặc TTPVHCC)
+      // Sáng Thứ Bảy giải quyết TTHC (chỉ VP hoặc TTPVHCC — hỗ trợ chọn danh mục + nhập tay trực tiếp)
       let saturdayTthc = null;
       if (form.recordType === 'saturday_tthc') {
         const signL = staff.find((s) => s.id === form.tthcSigningLeaderId);
-        const receivingList = form.tthcReceivingStaffIds
+        const receivingFromMaster = form.tthcReceivingStaffIds
           .map((sid) => staff.find((x) => x.id === sid))
           .filter(Boolean)
           .map((s) => ({
             staffId: s.id,
             name: s.fullName,
-            unitName: s.staffGroup === 'ttpvhcc_staff' ? 'TTPVHCC' : 'Văn phòng HĐND&UBND',
+            unitName:
+              s.staffGroup === 'ttpvhcc_staff' || unitCodeById[s.unitId] === 'TTPVHCC'
+                ? 'TTPVHCC'
+                : 'Văn phòng HĐND&UBND',
           }));
+        const vpCustomList = splitCustomNames(form.tthcVpCustomText).map((name) => ({
+          staffId: null,
+          name,
+          unitName: 'Văn phòng HĐND&UBND',
+        }));
+        const ttpvhccCustomList = splitCustomNames(form.tthcTtpvhccCustomText).map((name) => ({
+          staffId: null,
+          name,
+          unitName: 'TTPVHCC',
+        }));
         saturdayTthc = {
           signingLeaderId: signL?.id || null,
           signingLeaderName: signL?.fullName || '',
           signingLeaderTitle: signL?.shortTitle || '',
           signingLeaderUnit: signL?.staffGroup === 'ttpvhcc_leader' ? 'TTPVHCC' : 'Văn phòng HĐND&UBND',
-          receivingStaffList: receivingList,
+          receivingStaffList: [...receivingFromMaster, ...vpCustomList, ...ttpvhccCustomList],
+          vpCustomText: form.tthcVpCustomText.trim(),
+          ttpvhccCustomText: form.tthcTtpvhccCustomText.trim(),
         };
       }
 
@@ -887,25 +963,32 @@ export default function ScheduleFormPage() {
                 ))}
               </select>
             </div>
-            <div className="sm:col-span-2">
-              <div className="mb-1 text-xs font-bold text-purple-900">
+            <div className="sm:col-span-2 space-y-2">
+              <div className="text-xs font-bold text-purple-900">
                 Tổ NCTH / Chuyên viên Văn phòng trực ({vpStaffList.length})
               </div>
-              <div className="grid max-h-32 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl border border-purple-200 bg-white p-3 text-xs sm:grid-cols-2">
-                {vpStaffList.length === 0 && <span className="text-slate-400">Chưa có chuyên viên Văn phòng trong Danh mục.</span>}
-                {vpStaffList.map((s) => (
-                  <label key={s.id} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={form.wdNcthIds.includes(s.id)}
-                      onChange={() => toggleMulti('wdNcthIds', s.id)}
-                    />
-                    <span>
-                      {s.fullName} ({s.phoneMasked || '—'})
-                    </span>
-                  </label>
-                ))}
-              </div>
+              {vpStaffList.length > 0 && (
+                <div className="grid max-h-32 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl border border-purple-200 bg-white p-3 text-xs sm:grid-cols-2">
+                  {vpStaffList.map((s) => (
+                    <label key={s.id} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={form.wdNcthIds.includes(s.id)}
+                        onChange={() => toggleMulti('wdNcthIds', s.id)}
+                      />
+                      <span>
+                        {s.fullName} ({s.phoneMasked || '—'})
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <input
+                className="input-field bg-white text-xs"
+                placeholder="Nhập thêm / nhập tay chuyên viên trực Tổ NCTH (cách nhau bằng dấu phẩy)..."
+                value={form.wdNcthCustomText}
+                onChange={(e) => setForm({ ...form, wdNcthCustomText: e.target.value })}
+              />
             </div>
           </div>
         )}
@@ -945,34 +1028,54 @@ export default function ScheduleFormPage() {
                 Chuyên viên tiếp nhận &amp; trả kết quả (Chỉ Văn phòng hoặc TTPVHCC)
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-teal-200 bg-white p-3 space-y-1.5 text-xs">
+                <div className="rounded-xl border border-teal-200 bg-white p-3 space-y-2 text-xs">
                   <div className="font-bold text-slate-700">Văn phòng HĐND&amp;UBND</div>
-                  {vpStaffList.length === 0 && <div className="text-slate-400">Chưa có chuyên viên VP</div>}
-                  {vpStaffList.map((s) => (
-                    <label key={s.id} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={form.tthcReceivingStaffIds.includes(s.id)}
-                        onChange={() => toggleMulti('tthcReceivingStaffIds', s.id)}
-                      />
-                      <span>{s.fullName}</span>
-                    </label>
-                  ))}
+                  {vpStaffList.length > 0 && (
+                    <div className="max-h-32 overflow-y-auto space-y-1.5">
+                      {vpStaffList.map((s) => (
+                        <label key={s.id} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={form.tthcReceivingStaffIds.includes(s.id)}
+                            onChange={() => toggleMulti('tthcReceivingStaffIds', s.id)}
+                          />
+                          <span>{s.fullName}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    rows={2}
+                    className="input-field bg-slate-50/60 py-2 text-xs"
+                    placeholder="Nhập trực tiếp chuyên viên VP (VD: Đ/c Nguyễn Văn A, Đ/c Trần Thị B)..."
+                    value={form.tthcVpCustomText}
+                    onChange={(e) => setForm({ ...form, tthcVpCustomText: e.target.value })}
+                  />
                 </div>
 
-                <div className="rounded-xl border border-teal-200 bg-white p-3 space-y-1.5 text-xs">
+                <div className="rounded-xl border border-teal-200 bg-white p-3 space-y-2 text-xs">
                   <div className="font-bold text-slate-700">Trung tâm Phục vụ Hành chính công</div>
-                  {ttpvhccStaffList.length === 0 && <div className="text-slate-400">Chưa có chuyên viên TTPVHCC</div>}
-                  {ttpvhccStaffList.map((s) => (
-                    <label key={s.id} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={form.tthcReceivingStaffIds.includes(s.id)}
-                        onChange={() => toggleMulti('tthcReceivingStaffIds', s.id)}
-                      />
-                      <span>{s.fullName}</span>
-                    </label>
-                  ))}
+                  {ttpvhccStaffList.length > 0 && (
+                    <div className="max-h-32 overflow-y-auto space-y-1.5">
+                      {ttpvhccStaffList.map((s) => (
+                        <label key={s.id} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={form.tthcReceivingStaffIds.includes(s.id)}
+                            onChange={() => toggleMulti('tthcReceivingStaffIds', s.id)}
+                          />
+                          <span>{s.fullName}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <textarea
+                    rows={2}
+                    className="input-field bg-slate-50/60 py-2 text-xs"
+                    placeholder="Nhập trực tiếp chuyên viên TTPVHCC (VD: Đ/c Lê Thị C, Đ/c Phạm Văn D)..."
+                    value={form.tthcTtpvhccCustomText}
+                    onChange={(e) => setForm({ ...form, tthcTtpvhccCustomText: e.target.value })}
+                  />
                 </div>
               </div>
             </div>
