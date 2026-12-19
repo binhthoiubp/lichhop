@@ -16,7 +16,7 @@ const ALLOWED_COLLECTIONS = [
 const NEIGHBORHOOD_ROLES = {
   bi_thu: { label: 'Bí thư Chi bộ', rank: 1 },
   truong_kp: { label: 'Trưởng Khu phố', rank: 2 },
-  truong_ban_ctmt: { label: 'Trưởng Ban công tác Mặt trận', rank: 3 },
+  truong_ban_ctmt: { label: 'Trưởng Ban công tác MTTQ', rank: 3 },
 };
 
 const SPECIALIST_GROUPS = new Set(['ncth_vp_staff', 'ttpvhcc_staff', 'specialist_other']);
@@ -150,6 +150,14 @@ export default async function handler(req, res) {
       await ref.delete();
       if (targetCollection === 'master_staff') {
         await db.collection('master_staff_private').doc(id).delete().catch(() => {});
+      }
+      if (targetCollection === 'master_neighborhoods') {
+        const linkedOff = await db.collection('master_neighborhood_officials').where('neighborhoodId', '==', id).get();
+        if (!linkedOff.empty) {
+          const b = db.batch();
+          linkedOff.docs.forEach((d) => b.delete(d.ref));
+          await b.commit();
+        }
       }
 
       await writeAuditLog(req, {
@@ -441,6 +449,117 @@ export default async function handler(req, res) {
       });
 
       return sendJson(res, 200, { success: true, created });
+    }
+
+    // ===== LƯU TRỌN BỘ 1 KHU PHỐ + 3 CHỨC DANH (BÍ THƯ, TRƯỞNG KP, TRƯỞNG BAN CT MTTQ) =====
+    if (action === 'save_neighborhood_bundle') {
+      const nbCode = String(payload.code || '').trim().toUpperCase();
+      const nbName = String(payload.name || '').trim();
+      if (!nbCode || !nbName) {
+        return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ Mã Khu phố và Tên Khu phố.' });
+      }
+
+      const isEdit = Boolean(id);
+      const nbRef = isEdit ? db.collection('master_neighborhoods').doc(id) : db.collection('master_neighborhoods').doc();
+      const [allNb, allOff] = await Promise.all([
+        db.collection('master_neighborhoods').get(),
+        db.collection('master_neighborhood_officials').get(),
+      ]);
+
+      const dupCode = allNb.docs.find((d) => d.id !== nbRef.id && normalizeKey(d.data().code) === normalizeKey(nbCode));
+      if (dupCode) {
+        return sendJson(res, 409, { error: `Mã Khu phố "${nbCode}" đã tồn tại (${dupCode.data().name}).` });
+      }
+      const dupName = allNb.docs.find((d) => d.id !== nbRef.id && normalizeKey(d.data().name) === normalizeKey(nbName));
+      if (dupName) {
+        return sendJson(res, 409, { error: `Tên "${nbName}" đã tồn tại trong danh mục Khu phố.` });
+      }
+
+      const roleInputs = [
+        { roleType: 'bi_thu', fullName: String(payload.biThuName || '').trim(), phone: String(payload.biThuPhone || '').replace(/\D/g, '') },
+        { roleType: 'truong_kp', fullName: String(payload.truongKpName || '').trim(), phone: String(payload.truongKpPhone || '').replace(/\D/g, '') },
+        { roleType: 'truong_ban_ctmt', fullName: String(payload.ctmtName || '').trim(), phone: String(payload.ctmtPhone || '').replace(/\D/g, '') },
+      ];
+
+      // Kiểm tra SĐT 10 số & chống trùng SĐT trong cùng form và với các Khu phố khác
+      const seenFormPhones = new Set();
+      for (const r of roleInputs) {
+        if (!r.phone) continue;
+        if (!isValidVnPhone10(r.phone)) {
+          return sendJson(res, 400, {
+            error: `Số điện thoại của ${NEIGHBORHOOD_ROLES[r.roleType].label} phải đúng 10 chữ số Việt Nam.`,
+          });
+        }
+        if (seenFormPhones.has(r.phone)) {
+          return sendJson(res, 409, { error: `Số điện thoại "${r.phone}" đang bị nhập trùng giữa 2 chức danh trong ${nbName}.` });
+        }
+        seenFormPhones.add(r.phone);
+
+        const dupOther = allOff.docs.find((d) => {
+          const data = d.data();
+          const isSameSlot = data.neighborhoodId === nbRef.id && data.roleType === r.roleType;
+          return !isSameSlot && String(data.phone || '').replace(/\D/g, '') === r.phone;
+        });
+        if (dupOther) {
+          return sendJson(res, 409, {
+            error: `Số điện thoại "${r.phone}" đã gắn cho "${dupOther.data().fullName}" (${dupOther.data().neighborhoodName}).`,
+          });
+        }
+      }
+
+      const nbOrder = Number(payload.order) || (isEdit ? Number(allNb.docs.find((d) => d.id === nbRef.id)?.data()?.order) || 99 : allNb.size + 1);
+      const batch = db.batch();
+      batch.set(
+        nbRef,
+        {
+          code: nbCode,
+          name: nbName,
+          address: String(payload.address || '').trim(),
+          order: nbOrder,
+          isActive: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      for (const r of roleInputs) {
+        const existingDoc = allOff.docs.find(
+          (d) => d.data().neighborhoodId === nbRef.id && d.data().roleType === r.roleType
+        );
+        if (r.fullName) {
+          const offRef = existingDoc ? existingDoc.ref : db.collection('master_neighborhood_officials').doc();
+          const finalPhone = r.phone || (payload.keepExistingPhones && existingDoc ? existingDoc.data().phone || '' : '');
+          batch.set(
+            offRef,
+            {
+              neighborhoodId: nbRef.id,
+              neighborhoodName: nbName,
+              roleType: r.roleType,
+              roleLabel: NEIGHBORHOOD_ROLES[r.roleType].label,
+              fullName: r.fullName,
+              phone: finalPhone,
+              phoneMasked: finalPhone ? maskPhone(finalPhone) : '',
+              order: nbOrder * 10 + NEIGHBORHOOD_ROLES[r.roleType].rank,
+              isActive: true,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } else if (existingDoc) {
+          batch.delete(existingDoc.ref);
+        }
+      }
+
+      await batch.commit();
+      await writeAuditLog(req, {
+        action: 'MASTER_DATA_CHANGED',
+        actor: user,
+        targetCollection: 'master_neighborhoods',
+        targetId: nbRef.id,
+        summary: `${isEdit ? 'Cập nhật' : 'Thêm mới'} ${nbName} (${nbCode}) & bộ máy Khu phố`,
+      });
+
+      return sendJson(res, 200, { success: true, id: nbRef.id });
     }
 
     // ===== IMPORT EXCEL HÀNG LOẠT CÁN BỘ KHU PHỐ =====

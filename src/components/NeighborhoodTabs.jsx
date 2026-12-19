@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Save,
@@ -17,21 +17,33 @@ import {
 import { apiRequest } from '../services/apiClient';
 import { isValidVnPhone10 } from '../utils/phoneMask';
 import {
-  NEIGHBORHOOD_ROLE_OPTIONS,
   downloadNeighborhoodOfficialsTemplate,
   parseNeighborhoodOfficialsExcel,
 } from '../utils/staffExcel';
 
-const EMPTY_NB = { code: '', name: '', address: '', order: '' };
-const EMPTY_OFF = { neighborhoodId: '', roleType: 'bi_thu', fullName: '', phone: '' };
+const EMPTY_BUNDLE = {
+  id: null,
+  code: '',
+  name: '',
+  address: '',
+  order: '',
+  biThuName: '',
+  biThuPhone: '',
+  truongKpName: '',
+  truongKpPhone: '',
+  ctmtName: '',
+  ctmtPhone: '',
+};
 
 /**
- * 2 Tab mới trong Danh mục chuẩn:
- *  - tab === 'nb_officials': Cán bộ Khu phố (Bí thư Chi bộ, Trưởng Khu phố, Trưởng Ban công tác Mặt trận)
- *  - tab === 'neighborhoods': Danh mục 15 Khu phố (có nút Khởi tạo nhanh 15 Khu phố)
+ * Tab hợp nhất "Khu phố" (15 Khu phố):
+ * Mỗi dòng tương ứng 1 Khu phố kèm đủ 3 chức danh chủ chốt:
+ *  - Bí thư Chi bộ
+ *  - Trưởng Khu phố
+ *  - Trưởng Ban công tác MTTQ
+ * Bấm Sửa 1 lần để cập nhật trọn bộ thông tin Khu phố và cả 3 chức danh, hoặc Import Excel 15 dòng.
  */
 export default function NeighborhoodTabs({
-  tab,
   isAdmin,
   isOffice,
   neighborhoods,
@@ -42,27 +54,59 @@ export default function NeighborhoodTabs({
   setError,
   setSuccess,
 }) {
-  const [editingId, setEditingId] = useState(null);
-  const [nbForm, setNbForm] = useState(EMPTY_NB);
-  const [offForm, setOffForm] = useState(EMPTY_OFF);
-  const [filterNbId, setFilterNbId] = useState('');
-  const [filterRole, setFilterRole] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [bundleForm, setBundleForm] = useState(EMPTY_BUNDLE);
+  const [saving, setSaving] = useState(false);
   const [seeding15, setSeeding15] = useState(false);
 
-  // Import Excel Cán bộ Khu phố
+  // Import Excel 15 Khu phố
   const excelRef = useRef(null);
   const [importPreview, setImportPreview] = useState(null);
-  const [updateExisting, setUpdateExisting] = useState(false);
+  const [updateExisting, setUpdateExisting] = useState(true);
   const [importing, setImporting] = useState(false);
 
-  const cancelEdit = () => {
-    setEditingId(null);
-    setNbForm(EMPTY_NB);
-    setOffForm(EMPTY_OFF);
+  // Gom 3 chức danh theo từng Khu phố
+  const officialsByNb = useMemo(() => {
+    const map = {};
+    officials.forEach((o) => {
+      if (!o.neighborhoodId) return;
+      if (!map[o.neighborhoodId]) map[o.neighborhoodId] = {};
+      map[o.neighborhoodId][o.roleType] = o;
+    });
+    return map;
+  }, [officials]);
+
+  const openCreateModal = () => {
+    const nextIdx = neighborhoods.length + 1;
+    setBundleForm({
+      ...EMPTY_BUNDLE,
+      code: `KP${nextIdx}`,
+      name: `Khu phố ${nextIdx}`,
+      order: nextIdx,
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (nb) => {
+    const roles = officialsByNb[nb.id] || {};
+    setBundleForm({
+      id: nb.id,
+      code: nb.code || '',
+      name: nb.name || '',
+      address: nb.address || '',
+      order: nb.order || '',
+      biThuName: roles.bi_thu?.fullName || '',
+      biThuPhone: roles.bi_thu?.phone || '',
+      truongKpName: roles.truong_kp?.fullName || '',
+      truongKpPhone: roles.truong_kp?.phone || '',
+      ctmtName: roles.truong_ban_ctmt?.fullName || '',
+      ctmtPhone: roles.truong_ban_ctmt?.phone || '',
+    });
+    setModalOpen(true);
   };
 
   const handleSeed15 = async () => {
-    if (!window.confirm('Khởi tạo nhanh 15 Khu phố (từ Khu phố 1 đến Khu phố 15)? Các Khu phố đã tồn tại sẽ được giữ nguyên.')) {
+    if (!window.confirm('Khởi tạo nhanh 15 Khu phố (Khu phố 1 → Khu phố 15)? Các Khu phố đã có sẽ được giữ nguyên.')) {
       return;
     }
     setSeeding15(true);
@@ -82,68 +126,60 @@ export default function NeighborhoodTabs({
     }
   };
 
-  const handleSaveNeighborhood = async (e) => {
+  const handleSaveBundle = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
-    try {
-      await apiRequest('/api/admin/master-data', {
-        method: 'POST',
-        body: {
-          action: 'upsert',
-          targetCollection: 'master_neighborhoods',
-          id: editingId,
-          payload: nbForm,
-        },
-      });
-      setSuccess(editingId ? 'Đã cập nhật Khu phố & ghi Audit Log.' : 'Đã thêm Khu phố mới & ghi Audit Log.');
-      cancelEdit();
-      await onReload();
-    } catch (err) {
-      setError(err.message);
+    for (const [label, phone] of [
+      ['Bí thư Chi bộ', bundleForm.biThuPhone],
+      ['Trưởng Khu phố', bundleForm.truongKpPhone],
+      ['Trưởng Ban công tác MTTQ', bundleForm.ctmtPhone],
+    ]) {
+      if (phone && !isValidVnPhone10(phone)) {
+        setError(`Số điện thoại của ${label} phải đúng 10 chữ số Việt Nam.`);
+        return;
+      }
     }
-  };
 
-  const handleSaveOfficial = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    if (offForm.phone && !isValidVnPhone10(offForm.phone)) {
-      setError('Số điện thoại phải đúng 10 chữ số Việt Nam (VD: 0901234567).');
-      return;
-    }
+    setSaving(true);
     try {
       await apiRequest('/api/admin/master-data', {
         method: 'POST',
         body: {
-          action: 'upsert',
-          targetCollection: 'master_neighborhood_officials',
-          id: editingId,
+          action: 'save_neighborhood_bundle',
+          id: bundleForm.id,
           payload: {
-            ...offForm,
-            keepExistingPhone: Boolean(editingId && !offForm.phone),
+            ...bundleForm,
+            keepExistingPhones: Boolean(bundleForm.id),
           },
         },
       });
-      setSuccess(editingId ? 'Đã cập nhật Cán bộ Khu phố & ghi Audit Log.' : 'Đã thêm Cán bộ Khu phố mới & ghi Audit Log.');
-      cancelEdit();
+      setModalOpen(false);
+      setSuccess(
+        bundleForm.id
+          ? `Đã cập nhật ${bundleForm.name} & 3 chức danh Khu phố (ghi Audit Log).`
+          : `Đã thêm ${bundleForm.name} & bộ máy Khu phố (ghi Audit Log).`
+      );
       await onReload();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDelete = async (targetCollection, id) => {
-    if (!window.confirm('Xác nhận xóa mục này khỏi danh mục?')) return;
+  const handleDeleteNeighborhood = async (nb) => {
+    if (!window.confirm(`Xác nhận xóa ${nb.name} cùng toàn bộ thông tin Bí thư, Trưởng KP, Trưởng Ban CT MTTQ của Khu phố này?`)) {
+      return;
+    }
     setError('');
     setSuccess('');
     try {
       await apiRequest('/api/admin/master-data', {
         method: 'POST',
-        body: { action: 'delete', targetCollection, id },
+        body: { action: 'delete', targetCollection: 'master_neighborhoods', id: nb.id },
       });
-      if (editingId === id) cancelEdit();
-      setSuccess('Đã xóa và ghi nhận vào Audit Log.');
+      setSuccess(`Đã xóa ${nb.name} & ghi Audit Log.`);
       await onReload();
     } catch (err) {
       setError(err.message);
@@ -161,7 +197,7 @@ export default function NeighborhoodTabs({
         neighborhoods,
         existingOfficials: officials,
       });
-      setUpdateExisting(false);
+      setUpdateExisting(true);
       setImportPreview({ fileName: file.name, ...parsed });
     } catch (err) {
       setError(err.message || 'Không đọc được file Excel.');
@@ -188,7 +224,7 @@ export default function NeighborhoodTabs({
       });
       setImportPreview(null);
       setSuccess(
-        `Đã import Cán bộ Khu phố thành công: thêm mới ${res.created || 0}, cập nhật ${res.updated || 0}, bỏ qua ${res.skipped || 0}.`
+        `Đã import danh sách Khu phố thành công: thêm mới ${res.created || 0}, cập nhật ${res.updated || 0}, bỏ qua ${res.skipped || 0}.`
       );
       await onReload();
     } catch (err) {
@@ -198,233 +234,65 @@ export default function NeighborhoodTabs({
     }
   };
 
-  // ===== TAB: 15 KHU PHỐ =====
-  if (tab === 'neighborhoods') {
+  const renderPersonCell = (person) => {
+    if (!person) return <span className="text-slate-300">—</span>;
     return (
-      <div className="space-y-4">
-        {isAdmin && (
-          <form
-            onSubmit={handleSaveNeighborhood}
-            className={`card grid grid-cols-1 gap-3 p-4 sm:grid-cols-4 ${editingId ? 'ring-2 ring-gov-500' : ''}`}
-          >
-            <input
-              required
-              className="input-field"
-              placeholder="Mã Khu phố (KP1, KP2...) *"
-              value={nbForm.code}
-              onChange={(e) => setNbForm({ ...nbForm, code: e.target.value })}
-            />
-            <input
-              required
-              className="input-field"
-              placeholder="Tên Khu phố (Khu phố 1...) *"
-              value={nbForm.name}
-              onChange={(e) => setNbForm({ ...nbForm, name: e.target.value })}
-            />
-            <input
-              className="input-field"
-              placeholder="Địa bàn / Ghi chú (tùy chọn)"
-              value={nbForm.address}
-              onChange={(e) => setNbForm({ ...nbForm, address: e.target.value })}
-            />
-            <div className="flex gap-2">
-              <button type="submit" className="btn-primary flex-1 text-xs">
-                {editingId ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                {editingId ? 'Lưu sửa' : 'Thêm'}
-              </button>
-              {editingId && (
-                <button type="button" onClick={cancelEdit} className="btn-secondary px-3 text-xs">
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          </form>
+      <div>
+        <div className="font-bold text-slate-900">{person.fullName}</div>
+        {(person.phone || person.phoneMasked) && (
+          <div className="font-mono text-[11px] text-slate-500">
+            {showPhones && person.phone ? person.phone : person.phoneMasked}
+          </div>
         )}
+      </div>
+    );
+  };
 
-        <div className="card overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-xs">
-            <span className="font-bold text-slate-700">Danh sách Khu phố ({neighborhoods.length} Khu phố)</span>
-            {isAdmin && (
+  return (
+    <div className="space-y-4">
+      <div className="card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-xs">
+          <div>
+            <span className="font-extrabold text-slate-800">
+              Danh sách Khu phố ({neighborhoods.length} Khu phố • {officials.length} nhân sự)
+            </span>
+            <p className="text-[11px] text-slate-500">
+              Mỗi Khu phố gồm: Bí thư Chi bộ, Trưởng Khu phố, Trưởng Ban công tác MTTQ.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && neighborhoods.length < 15 && (
               <button
                 type="button"
                 disabled={seeding15}
                 onClick={handleSeed15}
-                className="inline-flex items-center gap-1 rounded-lg border border-gov-200 bg-gov-50 px-3 py-1 font-bold text-gov-800 hover:bg-gov-100"
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 font-bold text-amber-800 hover:bg-amber-100"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {seeding15 ? 'Đang khởi tạo...' : 'Khởi tạo nhanh 15 Khu phố (KP1 → KP15)'}
+                {seeding15 ? 'Đang tạo...' : 'Khởi tạo nhanh 15 Khu phố'}
               </button>
             )}
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
-              <thead className="bg-slate-50 font-bold text-slate-600">
-                <tr>
-                  <th className="w-14 px-3 py-2.5 text-center">STT</th>
-                  <th className="px-4 py-2.5">Mã</th>
-                  <th className="px-4 py-2.5">Tên Khu phố</th>
-                  <th className="px-4 py-2.5">Địa bàn / Ghi chú</th>
-                  {isAdmin && <th className="px-4 py-2.5 text-right">Thao tác</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {neighborhoods.length === 0 && (
-                  <tr>
-                    <td colSpan={isAdmin ? 5 : 4} className="px-4 py-8 text-center text-slate-400">
-                      Chưa có Khu phố nào. Admin có thể bấm nút &quot;Khởi tạo nhanh 15 Khu phố&quot; ở góc trên để tạo ngay KP1 → KP15.
-                    </td>
-                  </tr>
-                )}
-                {neighborhoods.map((n, idx) => (
-                  <tr key={n.id} className={editingId === n.id ? 'bg-gov-50' : 'hover:bg-slate-50'}>
-                    <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
-                    <td className="px-4 py-2.5 font-mono font-bold text-gov-700">{n.code}</td>
-                    <td className="px-4 py-2.5 font-bold text-slate-900">{n.name}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{n.address || '—'}</td>
-                    {isAdmin && (
-                      <td className="px-4 py-2.5 text-right space-x-1 whitespace-nowrap">
-                        <button
-                          onClick={() => {
-                            setEditingId(n.id);
-                            setNbForm({ code: n.code || '', name: n.name || '', address: n.address || '', order: n.order || idx + 1 });
-                          }}
-                          className="rounded-lg p-1.5 text-gov-700 hover:bg-gov-50"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete('master_neighborhoods', n.id)}
-                          className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ===== TAB: CÁN BỘ KHU PHỐ (BÍ THƯ CHI BỘ, TRƯỞNG KHU PHỐ, TRƯỞNG BAN CTMT) =====
-  const filteredOfficials = officials.filter((o) => {
-    if (filterNbId && o.neighborhoodId !== filterNbId) return false;
-    if (filterRole && o.roleType !== filterRole) return false;
-    return true;
-  });
-
-  return (
-    <div className="space-y-4">
-      {isAdmin && (
-        <form
-          onSubmit={handleSaveOfficial}
-          className={`card grid grid-cols-1 gap-3 p-4 sm:grid-cols-5 ${editingId ? 'ring-2 ring-gov-500' : ''}`}
-        >
-          <select
-            required
-            className="input-field"
-            value={offForm.neighborhoodId}
-            onChange={(e) => setOffForm({ ...offForm, neighborhoodId: e.target.value })}
-          >
-            <option value="">-- Chọn Khu phố * --</option>
-            {neighborhoods.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.name} ({n.code})
-              </option>
-            ))}
-          </select>
-
-          <select
-            required
-            className="input-field"
-            value={offForm.roleType}
-            onChange={(e) => setOffForm({ ...offForm, roleType: e.target.value })}
-          >
-            {NEIGHBORHOOD_ROLE_OPTIONS.map((r) => (
-              <option key={r.code} value={r.code}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-
-          <input
-            required
-            className="input-field"
-            placeholder="Họ và tên *"
-            value={offForm.fullName}
-            onChange={(e) => setOffForm({ ...offForm, fullName: e.target.value })}
-          />
-
-          <input
-            maxLength={10}
-            className="input-field"
-            placeholder="SĐT 10 số"
-            value={offForm.phone}
-            onChange={(e) => setOffForm({ ...offForm, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-          />
-
-          <div className="flex gap-2">
-            <button type="submit" className="btn-primary flex-1 text-xs">
-              {editingId ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-              {editingId ? 'Lưu sửa' : 'Thêm'}
-            </button>
-            {editingId && (
-              <button type="button" onClick={cancelEdit} className="btn-secondary px-3 text-xs">
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-
-      <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-slate-700">Cán bộ Khu phố ({filteredOfficials.length})</span>
-            <select
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
-              value={filterNbId}
-              onChange={(e) => setFilterNbId(e.target.value)}
-            >
-              <option value="">Tất cả Khu phố</option>
-              {neighborhoods.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.name}
-                </option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
-              value={filterRole}
-              onChange={(e) => setFilterRole(e.target.value)}
-            >
-              <option value="">Tất cả chức danh</option>
-              {NEIGHBORHOOD_ROLE_OPTIONS.map((r) => (
-                <option key={r.code} value={r.code}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
               <>
                 <button
                   type="button"
-                  onClick={() => downloadNeighborhoodOfficialsTemplate(neighborhoods)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  onClick={openCreateModal}
+                  className="inline-flex items-center gap-1 rounded-lg bg-gov-700 px-2.5 py-1.5 font-bold text-white hover:bg-gov-800"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5" /> Tải Excel mẫu
+                  <Plus className="h-3.5 w-3.5" /> Thêm Khu phố
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadNeighborhoodOfficialsTemplate(neighborhoods)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  title="Tải file Excel mẫu gọn 15 dòng (1 dòng = 1 Khu phố đủ 3 chức danh)"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" /> Tải Excel mẫu (15 KP)
                 </button>
                 <button
                   type="button"
                   onClick={() => excelRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-gov-200 bg-gov-50 px-2.5 py-1 font-semibold text-gov-800 hover:bg-gov-100"
+                  className="inline-flex items-center gap-1 rounded-lg border border-gov-200 bg-gov-50 px-2.5 py-1.5 font-semibold text-gov-800 hover:bg-gov-100"
                 >
                   <Upload className="h-3.5 w-3.5" /> Import Excel
                 </button>
@@ -447,77 +315,201 @@ export default function NeighborhoodTabs({
           <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
             <thead className="bg-slate-50 font-bold text-slate-600">
               <tr>
-                <th className="w-14 px-3 py-2.5 text-center">STT</th>
+                <th className="w-12 px-3 py-2.5 text-center">STT</th>
                 <th className="px-4 py-2.5">Khu phố</th>
-                <th className="px-4 py-2.5">Chức danh</th>
-                <th className="px-4 py-2.5">Họ và tên</th>
-                <th className="px-4 py-2.5">SĐT</th>
+                <th className="px-4 py-2.5">Bí thư Chi bộ</th>
+                <th className="px-4 py-2.5">Trưởng Khu phố</th>
+                <th className="px-4 py-2.5">Trưởng Ban công tác MTTQ</th>
                 {isAdmin && <th className="px-4 py-2.5 text-right">Thao tác</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredOfficials.length === 0 && (
+              {neighborhoods.length === 0 && (
                 <tr>
-                  <td colSpan={isAdmin ? 6 : 5} className="px-4 py-8 text-center text-slate-400">
-                    {neighborhoods.length === 0
-                      ? 'Hãy vào tab "Khu phố (15 KP)" bấm Khởi tạo 15 Khu phố trước khi thêm Cán bộ Khu phố.'
-                      : 'Chưa có Cán bộ Khu phố nào.'}
+                  <td colSpan={isAdmin ? 6 : 5} className="px-4 py-10 text-center text-slate-400">
+                    Chưa có Khu phố nào. Admin hãy bấm nút <strong>&quot;Khởi tạo nhanh 15 Khu phố&quot;</strong> ở góc trên để tạo ngay KP1 → KP15.
                   </td>
                 </tr>
               )}
-              {filteredOfficials.map((o, idx) => (
-                <tr key={o.id} className={editingId === o.id ? 'bg-gov-50' : 'hover:bg-slate-50'}>
-                  <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
-                  <td className="px-4 py-2.5 font-bold text-gov-800">{o.neighborhoodName}</td>
-                  <td className="px-4 py-2.5">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        o.roleType === 'bi_thu'
-                          ? 'bg-red-50 text-red-800'
-                          : o.roleType === 'truong_kp'
-                          ? 'bg-blue-50 text-blue-800'
-                          : 'bg-amber-50 text-amber-800'
-                      }`}
-                    >
-                      {o.roleLabel}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 font-bold text-slate-900">{o.fullName}</td>
-                  <td className="px-4 py-2.5 font-mono">
-                    {showPhones && o.phone ? o.phone : o.phoneMasked || '—'}
-                  </td>
-                  {isAdmin && (
-                    <td className="px-4 py-2.5 text-right space-x-1 whitespace-nowrap">
-                      <button
-                        onClick={() => {
-                          setEditingId(o.id);
-                          setOffForm({
-                            neighborhoodId: o.neighborhoodId || '',
-                            roleType: o.roleType || 'bi_thu',
-                            fullName: o.fullName || '',
-                            phone: o.phone || '',
-                          });
-                        }}
-                        className="rounded-lg p-1.5 text-gov-700 hover:bg-gov-50"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete('master_neighborhood_officials', o.id)}
-                        className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+              {neighborhoods.map((nb, idx) => {
+                const roles = officialsByNb[nb.id] || {};
+                return (
+                  <tr key={nb.id} className="hover:bg-slate-50 align-top">
+                    <td className="px-3 py-3 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-extrabold text-gov-800">{nb.name}</div>
+                      <div className="font-mono text-[11px] text-slate-400">
+                        {nb.code}
+                        {nb.address ? ` • ${nb.address}` : ''}
+                      </div>
                     </td>
-                  )}
-                </tr>
-              ))}
+                    <td className="px-4 py-3">{renderPersonCell(roles.bi_thu)}</td>
+                    <td className="px-4 py-3">{renderPersonCell(roles.truong_kp)}</td>
+                    <td className="px-4 py-3">{renderPersonCell(roles.truong_ban_ctmt)}</td>
+                    {isAdmin && (
+                      <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                        <button
+                          onClick={() => openEditModal(nb)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-gov-200 bg-gov-50 px-2.5 py-1 text-[11px] font-bold text-gov-800 hover:bg-gov-100"
+                          title="Nhập / Sửa bộ máy 3 chức danh của Khu phố này"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" /> Cập nhật
+                        </button>
+                        <button
+                          onClick={() => handleDeleteNeighborhood(nb)}
+                          className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                          title="Xóa Khu phố"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Modal Xem trước Import Excel Cán bộ Khu phố */}
+      {/* Modal Nhập / Sửa trọn bộ 1 Khu phố + 3 chức danh (Bí thư Chi bộ, Trưởng KP, Trưởng Ban CT MTTQ) */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+          <form onSubmit={handleSaveBundle} className="w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-extrabold text-slate-900">
+                {bundleForm.id ? `Cập nhật ${bundleForm.name}` : 'Thêm Khu phố mới'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Mã Khu phố *</label>
+                <input
+                  required
+                  className="input-field"
+                  placeholder="KP1"
+                  value={bundleForm.code}
+                  onChange={(e) => setBundleForm({ ...bundleForm, code: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-slate-700">Tên Khu phố *</label>
+                <input
+                  required
+                  className="input-field"
+                  placeholder="Khu phố 1"
+                  value={bundleForm.name}
+                  onChange={(e) => setBundleForm({ ...bundleForm, name: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-600">Địa bàn / Ghi chú</label>
+                <input
+                  className="input-field"
+                  placeholder="Tùy chọn"
+                  value={bundleForm.address}
+                  onChange={(e) => setBundleForm({ ...bundleForm, address: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+              <div className="font-extrabold text-slate-800">3 Chức danh chủ chốt của Khu phố</div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-red-800">1. Bí thư Chi bộ</label>
+                  <input
+                    className="input-field bg-white"
+                    placeholder="Họ và tên Bí thư Chi bộ"
+                    value={bundleForm.biThuName}
+                    onChange={(e) => setBundleForm({ ...bundleForm, biThuName: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-600">SĐT Bí thư Chi bộ (10 số)</label>
+                  <input
+                    maxLength={10}
+                    className="input-field bg-white"
+                    placeholder="090xxxxxxx"
+                    value={bundleForm.biThuPhone}
+                    onChange={(e) =>
+                      setBundleForm({ ...bundleForm, biThuPhone: e.target.value.replace(/\D/g, '').slice(0, 10) })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-gov-800">2. Trưởng Khu phố</label>
+                  <input
+                    className="input-field bg-white"
+                    placeholder="Họ và tên Trưởng Khu phố"
+                    value={bundleForm.truongKpName}
+                    onChange={(e) => setBundleForm({ ...bundleForm, truongKpName: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-600">SĐT Trưởng Khu phố (10 số)</label>
+                  <input
+                    maxLength={10}
+                    className="input-field bg-white"
+                    placeholder="090xxxxxxx"
+                    value={bundleForm.truongKpPhone}
+                    onChange={(e) =>
+                      setBundleForm({ ...bundleForm, truongKpPhone: e.target.value.replace(/\D/g, '').slice(0, 10) })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-bold text-amber-800">3. Trưởng Ban công tác MTTQ</label>
+                  <input
+                    className="input-field bg-white"
+                    placeholder="Họ và tên Trưởng Ban công tác MTTQ"
+                    value={bundleForm.ctmtName}
+                    onChange={(e) => setBundleForm({ ...bundleForm, ctmtName: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-600">SĐT Trưởng Ban CT MTTQ (10 số)</label>
+                  <input
+                    maxLength={10}
+                    className="input-field bg-white"
+                    placeholder="090xxxxxxx"
+                    value={bundleForm.ctmtPhone}
+                    onChange={(e) =>
+                      setBundleForm({ ...bundleForm, ctmtPhone: e.target.value.replace(/\D/g, '').slice(0, 10) })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary py-2 text-xs">
+                Hủy
+              </button>
+              <button type="submit" disabled={saving} className="btn-primary py-2 text-xs">
+                <Save className="h-4 w-4" /> {saving ? 'Đang lưu...' : 'Lưu thông tin Khu phố'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Xem trước Import Excel 15 Khu phố */}
       {importPreview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
           <div className="flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
@@ -525,7 +517,7 @@ export default function NeighborhoodTabs({
               <div>
                 <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
                   <FileSpreadsheet className="h-5 w-5 text-emerald-700" />
-                  Xem trước Import Excel — Cán bộ 15 Khu phố
+                  Xem trước Import Excel — 15 Khu phố
                 </h2>
                 <p className="text-xs text-slate-500">Tệp: {importPreview.fileName}</p>
               </div>
@@ -536,9 +528,9 @@ export default function NeighborhoodTabs({
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-5 py-3 text-xs">
               <div className="flex flex-wrap gap-2">
-                <span className="rounded-full bg-slate-200 px-2.5 py-1 font-bold">Tổng: {importPreview.summary.total}</span>
+                <span className="rounded-full bg-slate-200 px-2.5 py-1 font-bold">Tổng: {importPreview.summary.total} nhân sự</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Hợp lệ: {importPreview.summary.validNew}
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Hợp lệ mới: {importPreview.summary.validNew}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-800">
                   <AlertTriangle className="h-3.5 w-3.5" /> Đã có: {importPreview.summary.existingMatches}
@@ -570,7 +562,7 @@ export default function NeighborhoodTabs({
                 <tbody className="divide-y divide-slate-100">
                   {importPreview.rows.map((r) => (
                     <tr key={r.rowNumber} className={r.status === 'error' ? 'bg-red-50/70' : r.status === 'duplicate_existing' ? 'bg-amber-50/60' : ''}>
-                      <td className="px-3 py-2 text-center font-mono text-slate-500">{r.rowNumber}</td>
+                      <td className="px-3 py-2 text-center font-mono text-slate-500">{r.displayRow || r.rowNumber}</td>
                       <td className="px-3 py-2 font-bold">{r.data.neighborhoodName}</td>
                       <td className="px-3 py-2">{r.data.roleLabel}</td>
                       <td className="px-3 py-2 font-bold">{r.data.fullName}</td>

@@ -414,7 +414,6 @@ export default function MasterDataPage() {
         {[
           { id: 'staff', label: `Cán bộ / Lãnh đạo (${leaderStaff.length})` },
           { id: 'specialists', label: `Công chức / Chuyên viên (${specialistStaff.length})` },
-          { id: 'nb_officials', label: `Cán bộ Khu phố (${nbOfficials.length})` },
           { id: 'neighborhoods', label: `Khu phố (${neighborhoods.length})` },
           { id: 'locations', label: `Phòng họp & Địa điểm (${locations.length})` },
           { id: 'units', label: `Đơn vị (${units.length})` },
@@ -682,10 +681,9 @@ export default function MasterDataPage() {
         </div>
       )}
 
-      {/* TAB CÁN BỘ KHU PHỐ & TAB 15 KHU PHỐ */}
-      {(tab === 'nb_officials' || tab === 'neighborhoods') && (
+      {/* TAB KHU PHỐ (15 KHU PHỐ — MỖI KHU PHỐ GỒM BÍ THƯ CHI BỘ, TRƯỞNG KP, TRƯỞNG BAN CT MTTQ) */}
+      {tab === 'neighborhoods' && (
         <NeighborhoodTabs
-          tab={tab}
           isAdmin={isAdmin}
           isOffice={isOffice}
           neighborhoods={neighborhoods}

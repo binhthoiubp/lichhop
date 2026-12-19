@@ -966,6 +966,39 @@ const server = http.createServer(async (req, res) => {
         addAudit(ctx.user, 'MASTER_DATA_CHANGED', 'master_neighborhoods', 'seed_15', `Khởi tạo ${created} Khu phố`);
         return sendJson(res, 200, { success: true, created });
       }
+      if (action === 'save_neighborhood_bundle') {
+        const nbId = id || `kp_${Date.now()}`;
+        const nbCode = String(payload.code || '').trim().toUpperCase();
+        const nbName = String(payload.name || '').trim();
+        const nbOrder = Number(payload.order) || listCollection('master_neighborhoods').length + 1;
+        setDoc(`master_neighborhoods/${nbId}`, { code: nbCode, name: nbName, address: String(payload.address || '').trim(), order: nbOrder, isActive: true }, true);
+        const roles = [
+          { roleType: 'bi_thu', label: 'Bí thư Chi bộ', rank: 1, fullName: String(payload.biThuName || '').trim(), phone: String(payload.biThuPhone || '').replace(/\D/g, '') },
+          { roleType: 'truong_kp', label: 'Trưởng Khu phố', rank: 2, fullName: String(payload.truongKpName || '').trim(), phone: String(payload.truongKpPhone || '').replace(/\D/g, '') },
+          { roleType: 'truong_ban_ctmt', label: 'Trưởng Ban công tác MTTQ', rank: 3, fullName: String(payload.ctmtName || '').trim(), phone: String(payload.ctmtPhone || '').replace(/\D/g, '') },
+        ];
+        const allOff = listCollection('master_neighborhood_officials');
+        for (const r of roles) {
+          const ex = allOff.find((x) => x.data.neighborhoodId === nbId && x.data.roleType === r.roleType);
+          if (r.fullName) {
+            const oid = ex ? ex.id : `nb_off_${nbId}_${r.roleType}`;
+            setDoc(`master_neighborhood_officials/${oid}`, {
+              neighborhoodId: nbId,
+              neighborhoodName: nbName,
+              roleType: r.roleType,
+              roleLabel: r.label,
+              fullName: r.fullName,
+              phone: r.phone,
+              phoneMasked: r.phone ? maskPhone(r.phone) : '',
+              order: nbOrder * 10 + r.rank,
+              isActive: true,
+            }, true);
+          } else if (ex) {
+            deleteDoc(`master_neighborhood_officials/${ex.id}`);
+          }
+        }
+        return sendJson(res, 200, { success: true, id: nbId });
+      }
       if (action === 'bulk_import_neighborhood_officials') {
         let created = 0;
         let updated = 0;

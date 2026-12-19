@@ -291,7 +291,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
                     {[
                       { role: 'bi_thu', label: 'Chọn tất cả Bí thư Chi bộ' },
                       { role: 'truong_kp', label: 'Chọn tất cả Trưởng Khu phố' },
-                      { role: 'truong_ban_ctmt', label: 'Chọn tất cả Trưởng Ban CTMT' },
+                      { role: 'truong_ban_ctmt', label: 'Chọn tất cả Trưởng Ban CT MTTQ' },
                     ].map((preset) => (
                       <button
                         key={preset.role}
