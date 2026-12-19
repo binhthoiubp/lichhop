@@ -67,6 +67,8 @@ export default function ScheduleFormPage() {
     onlineUrl: '',
     onlineMeetingId: '',
     onlinePasscode: '',
+    delegateDocUrl: '',
+    guestDocUrl: '',
     chairStaffId: '',
     attendeeStaffIds: [],
     attendeeUnitIds: [],
@@ -121,6 +123,8 @@ export default function ScheduleFormPage() {
               onlineUrl: m.onlineInfo?.meetingUrl || '',
               onlineMeetingId: m.onlineInfo?.meetingId || '',
               onlinePasscode: m.onlineInfo?.passcode || '',
+              delegateDocUrl: m.delegateDocUrl || '',
+              guestDocUrl: m.guestDocUrl || '',
               chairStaffId: m.chairStaffId || '',
               attendeeStaffIds: m.attendeeStaffIds || [],
               attendeeUnitIds: m.attendeeUnitIds || [],
@@ -290,6 +294,8 @@ export default function ScheduleFormPage() {
                 passcode: form.onlinePasscode.trim(),
               }
             : null,
+        delegateDocUrl: form.recordType === 'meeting' ? form.delegateDocUrl.trim() : '',
+        guestDocUrl: form.recordType === 'meeting' ? form.guestDocUrl.trim() : '',
         chairStaffId: chair?.id || null,
         chairName: chair?.fullName || '',
         chairShortTitle: chair?.shortTitle || '',
@@ -580,6 +586,39 @@ export default function ScheduleFormPage() {
                   />
                 </div>
               )}
+            </div>
+
+            {/* Link tài liệu cuộc họp (Đại biểu xem trực tiếp & Khách mời tự tạo Mã QR) */}
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+              <div className="text-xs font-bold text-slate-700">
+                Link tài liệu cuộc họp (tùy chọn — để trống nếu chưa có)
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-gov-800">
+                    Link tài liệu Đại biểu nội bộ (Xem trực tiếp)
+                  </label>
+                  <input
+                    type="url"
+                    className="input-field bg-white"
+                    placeholder="https://drive.google.com/... (Đại biểu bấm mở xem thẳng)"
+                    value={form.delegateDocUrl}
+                    onChange={(e) => setForm({ ...form, delegateDocUrl: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-emerald-800">
+                    Link tài liệu Khách mời ngoài (Tự tạo Mã QR)
+                  </label>
+                  <input
+                    type="url"
+                    className="input-field bg-white"
+                    placeholder="https://drive.google.com/... (Tự sinh Mã QR cho khách mời)"
+                    value={form.guestDocUrl}
+                    onChange={(e) => setForm({ ...form, guestDocUrl: e.target.value })}
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Tiểu mục báo cáo con */}

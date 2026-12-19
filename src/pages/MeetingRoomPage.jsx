@@ -326,6 +326,8 @@ export default function MeetingRoomPage() {
   const appOrigin = import.meta.env.VITE_APP_BASE_URL || window.location.origin;
   const delegateUrl = `${appOrigin}/meetings/${meeting.id}`;
   const portalUrl = `${appOrigin}/portal/${meeting.id}`;
+  const hasGuestDocLink = Boolean(meeting.guestDocUrl);
+  const guestQrTargetUrl = meeting.guestDocUrl || portalUrl;
 
   const handleCopyText = async (key, text) => {
     try {
@@ -367,24 +369,36 @@ export default function MeetingRoomPage() {
       // Ảnh mã QR ở giữa
       ctx.drawImage(img, 90, 115, 340, 340);
 
-      // Khung Mã PIN phía dưới
+      // Khung chú thích / Mã PIN phía dưới
       ctx.fillStyle = '#eff6ff';
-      ctx.fillRect(110, 480, 300, 96);
+      ctx.fillRect(90, 480, 340, 96);
       ctx.strokeStyle = '#bfdbfe';
       ctx.lineWidth = 2;
-      ctx.strokeRect(110, 480, 300, 96);
+      ctx.strokeRect(90, 480, 340, 96);
 
-      ctx.fillStyle = '#1d4ed8';
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText('MÃ PIN TRUY CẬP TÀI LIỆU & ĐIỂM DANH', canvas.width / 2, 508);
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 40px monospace';
-      ctx.fillText(meetingPin || '------', canvas.width / 2, 556);
+      if (hasGuestDocLink) {
+        ctx.fillStyle = '#047857';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.fillText('QUÉT MÃ QR ĐỂ XEM TÀI LIỆU HỌP', canvas.width / 2, 520);
+        ctx.fillStyle = '#334155';
+        ctx.font = '600 14px sans-serif';
+        ctx.fillText(`(Khách mời ngoài • PIN điểm danh: ${meetingPin || '------'})`, canvas.width / 2, 552);
+      } else {
+        ctx.fillStyle = '#1d4ed8';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText('MÃ PIN TRUY CẬP TÀI LIỆU & ĐIỂM DANH', canvas.width / 2, 508);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 40px monospace';
+        ctx.fillText(meetingPin || '------', canvas.width / 2, 556);
+      }
 
       ctx.fillStyle = '#64748b';
       ctx.font = '13px sans-serif';
-      ctx.fillText('Quét mã QR bằng Camera/Zalo rồi nhập Mã PIN', canvas.width / 2, 608);
+      ctx.fillText(
+        hasGuestDocLink ? 'Dùng Camera điện thoại hoặc Zalo để quét mã QR' : 'Quét mã QR bằng Camera/Zalo rồi nhập Mã PIN',
+        canvas.width / 2,
+        608
+      );
 
       URL.revokeObjectURL(url);
       const a = document.createElement('a');
@@ -479,17 +493,49 @@ export default function MeetingRoomPage() {
 
       {/* TAB 1: TÀI LIỆU HỌP */}
       {tab === 'docs' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="space-y-2.5 lg:col-span-4">
-            {canManage && !isClosed && (
-              <button onClick={() => setUploadOpen(true)} className="btn-primary w-full py-2.5 text-xs">
-                <Plus className="h-4 w-4" /> Tải tài liệu mới
-              </button>
-            )}
+        <div className="space-y-4">
+          {meeting.delegateDocUrl && (
+            <div className="card flex flex-wrap items-center justify-between gap-3 border-gov-200 bg-gov-50/70 p-4">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-gov-900">
+                  <FileText className="h-4 w-4 text-gov-700" />
+                  Tài liệu cuộc họp dành cho Đại biểu nội bộ (Xem trực tiếp)
+                </div>
+                <div className="truncate font-mono text-[11px] text-gov-700">{meeting.delegateDocUrl}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <a
+                  href={meeting.delegateDocUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-primary py-2 text-xs"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Mở xem tài liệu
+                </a>
+                {canManage && meeting.guestDocUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('control')}
+                    className="btn-secondary py-2 text-xs"
+                  >
+                    <QrCode className="h-3.5 w-3.5 text-emerald-700" /> QR Khách mời
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
-            {documents.length === 0 && (
-              <div className="card p-6 text-center text-xs text-slate-400">Chưa có tài liệu nào.</div>
-            )}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="space-y-2.5 lg:col-span-4">
+              {canManage && !isClosed && (
+                <button onClick={() => setUploadOpen(true)} className="btn-primary w-full py-2.5 text-xs">
+                  <Plus className="h-4 w-4" /> Tải tài liệu mới
+                </button>
+              )}
+
+              {documents.length === 0 && !meeting.delegateDocUrl && (
+                <div className="card p-6 text-center text-xs text-slate-400">Chưa có tài liệu nào.</div>
+              )}
 
             {documents.map((d) => {
               const active = selectedDoc?.id === d.id;
@@ -539,6 +585,7 @@ export default function MeetingRoomPage() {
             <Suspense fallback={<div className="card p-8 text-center text-xs text-slate-400">Đang tải trình xem tài liệu...</div>}>
               <DocumentViewer meetingId={meetingId} document={selectedDoc} />
             </Suspense>
+          </div>
           </div>
         </div>
       )}
@@ -713,25 +760,63 @@ export default function MeetingRoomPage() {
                   </span>
                 </div>
                 <p className="text-xs leading-relaxed text-slate-500">
-                  Gửi link này cho <strong>Đại biểu nội bộ (đã có tài khoản)</strong>. Khi bấm vào sẽ mở thẳng phòng họp để xem toàn bộ tài liệu (kể cả tài liệu nội bộ) và điểm danh 1 chạm.
+                  Gửi link này cho <strong>Đại biểu nội bộ (đã có tài khoản)</strong>. Khi bấm vào sẽ mở thẳng phòng họp để xem trực tiếp toàn bộ tài liệu (kể cả tài liệu nội bộ) và điểm danh 1 chạm.
                 </p>
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
-                  <span className="truncate font-mono text-gov-800">{delegateUrl}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText('delegate', delegateUrl)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gov-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-gov-800"
-                  >
-                    {copiedKey === 'delegate' ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" /> Đã sao chép
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" /> Sao chép
-                      </>
-                    )}
-                  </button>
+
+                {meeting.delegateDocUrl && (
+                  <div className="space-y-1.5 rounded-xl border border-gov-200 bg-gov-50/60 p-3">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-gov-900">
+                      <span>Link tài liệu Đại biểu (Xem trực tiếp)</span>
+                      <a
+                        href={meeting.delegateDocUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-gov-700 hover:underline"
+                      >
+                        Mở xem <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-gov-200 bg-white px-2.5 py-2 text-xs">
+                      <span className="truncate font-mono text-gov-800">{meeting.delegateDocUrl}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('delegate_doc', meeting.delegateDocUrl)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-gov-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-gov-800"
+                      >
+                        {copiedKey === 'delegate_doc' ? (
+                          <>
+                            <Check className="h-3 w-3" /> Đã copy
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" /> Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-slate-500">Link vào Phòng họp không giấy:</div>
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                    <span className="truncate font-mono text-gov-800">{delegateUrl}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('delegate', delegateUrl)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gov-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-gov-800"
+                    >
+                      {copiedKey === 'delegate' ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" /> Đã sao chép
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Sao chép
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {meeting.meetingFormat === 'online' && meeting.onlineInfo?.meetingUrl && (
@@ -773,16 +858,26 @@ export default function MeetingRoomPage() {
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-slate-500">
-                Khách mời ngoài (không cần tài khoản) chỉ cần <strong>quét Mã QR</strong> bên dưới và nhập <strong>Mã PIN</strong> để xem Tài liệu thường và điểm danh bằng Số điện thoại.
+                {hasGuestDocLink ? (
+                  <>
+                    Hệ thống tự động tạo <strong>Mã QR từ Link tài liệu Khách mời</strong> đã gắn khi tạo lịch. Khách mời chỉ cần dùng Camera/Zalo quét mã QR để mở tài liệu.
+                  </>
+                ) : (
+                  <>
+                    Khách mời ngoài (không cần tài khoản) chỉ cần <strong>quét Mã QR</strong> bên dưới và nhập <strong>Mã PIN</strong> để xem Tài liệu thường và điểm danh bằng Số điện thoại.
+                  </>
+                )}
               </p>
 
               <div className="flex flex-col items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:justify-around">
                 <div ref={guestQrWrapRef} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
-                  <QRCodeSVG value={portalUrl} size={156} level="M" includeMargin={false} />
+                  <QRCodeSVG value={guestQrTargetUrl} size={156} level="M" includeMargin={false} />
                 </div>
                 <div className="flex flex-col items-center gap-2.5 text-center">
                   <div className="w-full rounded-xl bg-gov-50 px-5 py-3">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-gov-700">Mã PIN khách mời</div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-gov-700">
+                      {hasGuestDocLink ? 'Mã PIN điểm danh' : 'Mã PIN khách mời'}
+                    </div>
                     <div className="mt-0.5 font-mono text-3xl font-extrabold tracking-[0.22em] text-gov-900">
                       {meetingPin || '••••••'}
                     </div>

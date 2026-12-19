@@ -94,6 +94,7 @@ export default async function handler(req, res) {
         chairName: m.chairName,
         chairFullTitle: m.chairFullTitle,
         onlineInfo: m.onlineInfo || null,
+        guestDocUrl: m.guestDocUrl || '',
         attendanceLocked: Boolean(m.paperless?.attendanceLocked),
         attendanceWindowStatus,
         serverTimeMs: nowMs,

@@ -246,11 +246,29 @@ export default function GuestPortalPage() {
         )}
 
         {tab === 'docs' && (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="space-y-2 lg:col-span-4">
-              {portalData.documents.length === 0 && (
-                <div className="card p-6 text-center text-xs text-slate-400">Chưa có tài liệu.</div>
-              )}
+          <div className="space-y-4">
+            {m.guestDocUrl && (
+              <div className="card flex flex-wrap items-center justify-between gap-3 border-emerald-200 bg-emerald-50/70 p-4">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold text-emerald-900">Tài liệu cuộc họp dành cho Khách mời</div>
+                  <div className="text-[11px] text-emerald-800">Bấm nút bên phải để mở xem trực tiếp bộ tài liệu họp.</div>
+                </div>
+                <a
+                  href={m.guestDocUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-primary py-2 text-xs"
+                >
+                  <FileText className="h-4 w-4" /> Mở tài liệu cuộc họp
+                </a>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="space-y-2 lg:col-span-4">
+                {portalData.documents.length === 0 && !m.guestDocUrl && (
+                  <div className="card p-6 text-center text-xs text-slate-400">Chưa có tài liệu.</div>
+                )}
               {portalData.documents.map((d) => {
                 const active = selectedDoc?.id === d.id;
                 return (
@@ -283,6 +301,7 @@ export default function GuestPortalPage() {
                 <DocumentViewer meetingId={meetingId} document={selectedDoc} />
               </Suspense>
             </div>
+          </div>
           </div>
         )}
 
