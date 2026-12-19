@@ -7,7 +7,14 @@ export const STAFF_GROUP_OPTIONS = [
   { code: 'ttpvhcc_leader', label: 'Lãnh đạo TTPVHCC', aliases: ['lanh dao ttpvhcc', 'lanh dao trung tam', 'ttpvhcc_leader'] },
   { code: 'ncth_vp_staff', label: 'Chuyên viên Văn phòng (Tổ NCTH)', aliases: ['chuyen vien van phong', 'chuyen vien vp', 'to ncth', 'ncth', 'ncth_vp_staff'] },
   { code: 'ttpvhcc_staff', label: 'Chuyên viên TTPVHCC', aliases: ['chuyen vien ttpvhcc', 'chuyen vien trung tam', 'ttpvhcc_staff'] },
+  { code: 'specialist_other', label: 'Chuyên viên phòng chuyên môn khác', aliases: ['chuyen vien phong chuyen mon khac', 'chuyen vien phong khac', 'cong chuc', 'chuyen vien', 'specialist_other'] },
   { code: 'other_unit', label: 'Phòng chuyên môn khác', aliases: ['phong chuyen mon khac', 'phong ban khac', 'khac', 'other_unit', 'don vi khac'] },
+];
+
+export const NEIGHBORHOOD_ROLE_OPTIONS = [
+  { code: 'bi_thu', label: 'Bí thư Chi bộ', aliases: ['bi thu', 'bi thu chi bo', 'btcb', 'bi_thu'] },
+  { code: 'truong_kp', label: 'Trưởng Khu phố', aliases: ['truong khu pho', 'truong kp', 'tkp', 'truong_kp'] },
+  { code: 'truong_ban_ctmt', label: 'Trưởng Ban công tác Mặt trận', aliases: ['truong ban cong tac mat tran', 'truong ban ctmt', 'ctmt', 'mat tran', 'truong_ban_ctmt'] },
 ];
 
 function stripAccents(str) {
@@ -360,4 +367,257 @@ export async function parseStaffExcelFile(file, { units = [], existingStaff = []
   };
 
   return { rows, summary };
+}
+
+/**
+ * Tải file Excel mẫu riêng cho Tab Công chức / Chuyên viên.
+ */
+export function downloadSpecialistImportTemplate(units = []) {
+  const wb = XLSX.utils.book_new();
+  const headers = [
+    'STT',
+    'Họ và tên (*)',
+    'Chức danh viết tắt (*)',
+    'Chức danh đầy đủ (*)',
+    'Mã đơn vị',
+    'Nhóm chức vụ',
+    'Số điện thoại',
+  ];
+  const sampleRows = [
+    [1, 'Nguyễn Thị A (Mẫu)', 'CV.VP', 'Chuyên viên Văn phòng HĐND và UBND', 'VP', 'Chuyên viên Văn phòng (Tổ NCTH)', '0902000001'],
+    [2, 'Trần Văn B (Mẫu)', 'CV.TTPVHCC', 'Chuyên viên Trung tâm Phục vụ Hành chính công', 'TTPVHCC', 'Chuyên viên TTPVHCC', '0902000002'],
+    [3, 'Lê Thị C (Mẫu)', 'CV.VHXH', 'Chuyên viên Phòng Văn hóa - Xã hội', 'VHXH', 'Chuyên viên phòng chuyên môn khác', '0902000003'],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+  for (let r = 1; r <= sampleRows.length + 50; r++) {
+    const addr = XLSX.utils.encode_cell({ r, c: 6 });
+    if (ws[addr]) {
+      ws[addr].t = 's';
+      ws[addr].z = '@';
+    }
+  }
+  ws['!cols'] = [{ wch: 7 }, { wch: 26 }, { wch: 18 }, { wch: 44 }, { wch: 14 }, { wch: 32 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Danh_sach_Cong_chuc');
+
+  const guide = [
+    ['HƯỚNG DẪN IMPORT DANH SÁCH CÔNG CHỨC / CHUYÊN VIÊN'],
+    ['Nhóm chức vụ hợp lệ cho Chuyên viên:', 'Tên tiếng Việt', 'Ghi chú'],
+    ['ncth_vp_staff', 'Chuyên viên Văn phòng (Tổ NCTH)', 'Tự hiện trong Tổ NCTH cuối tuần & Sáng T7 TTHC'],
+    ['ttpvhcc_staff', 'Chuyên viên TTPVHCC', 'Tự hiện trong Chuyên viên tiếp nhận/trả kết quả Sáng T7 TTHC'],
+    ['specialist_other', 'Chuyên viên phòng chuyên môn khác', 'Chuyên viên các phòng chuyên môn khác'],
+    [''],
+    ['Mã đơn vị hiện có', 'Tên đầy đủ đơn vị', 'Viết tắt'],
+    ...(units || []).map((u) => [u.code || '', u.name || '', u.shortName || '']),
+  ];
+  const wsGuide = XLSX.utils.aoa_to_sheet(guide);
+  wsGuide['!cols'] = [{ wch: 34 }, { wch: 38 }, { wch: 48 }];
+  XLSX.utils.book_append_sheet(wb, wsGuide, 'Huong_dan_va_Ma');
+
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'Mau_Import_Cong_Chuc_Chuyen_Vien.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function resolveNeighborhoodRole(raw) {
+  const cleaned = stripAccents(raw);
+  if (!cleaned) return null;
+  for (const opt of NEIGHBORHOOD_ROLE_OPTIONS) {
+    if (cleaned === opt.code || cleaned === stripAccents(opt.label)) return opt.code;
+    if (opt.aliases.some((a) => cleaned === a || cleaned.includes(a))) return opt.code;
+  }
+  return null;
+}
+
+/**
+ * Tải file Excel mẫu nhập danh sách Cán bộ 15 Khu phố (Bí thư Chi bộ, Trưởng Khu phố, Trưởng Ban CTMT).
+ */
+export function downloadNeighborhoodOfficialsTemplate(neighborhoods = []) {
+  const wb = XLSX.utils.book_new();
+  const headers = ['STT', 'Khu phố (*)', 'Chức danh (*)', 'Họ và tên (*)', 'Số điện thoại'];
+  const sampleRows = [
+    [1, 'Khu phố 1', 'Bí thư Chi bộ', 'Nguyễn Văn A (Mẫu)', '0903000001'],
+    [2, 'Khu phố 1', 'Trưởng Khu phố', 'Trần Văn B (Mẫu)', '0903000002'],
+    [3, 'Khu phố 1', 'Trưởng Ban công tác Mặt trận', 'Lê Thị C (Mẫu)', '0903000003'],
+  ];
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+  for (let r = 1; r <= sampleRows.length + 60; r++) {
+    const addr = XLSX.utils.encode_cell({ r, c: 4 });
+    if (ws[addr]) {
+      ws[addr].t = 's';
+      ws[addr].z = '@';
+    }
+  }
+  ws['!cols'] = [{ wch: 7 }, { wch: 16 }, { wch: 30 }, { wch: 28 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Can_bo_Khu_pho');
+
+  const guide = [
+    ['HƯỚNG DẪN IMPORT DANH SÁCH CÁN BỘ 15 KHU PHỐ'],
+    ['Chức danh hợp lệ (nhập tiếng Việt hoặc mã):', 'Mã'],
+    ['Bí thư Chi bộ', 'bi_thu'],
+    ['Trưởng Khu phố', 'truong_kp'],
+    ['Trưởng Ban công tác Mặt trận', 'truong_ban_ctmt'],
+    [''],
+    ['Danh sách Khu phố hiện có (nhập Mã hoặc Tên đều được):', 'Mã Khu phố'],
+    ...(neighborhoods.length > 0
+      ? neighborhoods.map((n) => [n.name, n.code])
+      : Array.from({ length: 15 }, (_, i) => [`Khu phố ${i + 1}`, `KP${i + 1}`])),
+  ];
+  const wsGuide = XLSX.utils.aoa_to_sheet(guide);
+  wsGuide['!cols'] = [{ wch: 46 }, { wch: 18 }];
+  XLSX.utils.book_append_sheet(wb, wsGuide, 'Huong_dan_va_Ma');
+
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'Mau_Import_Can_Bo_15_Khu_Pho.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Đọc & kiểm tra hợp lệ file Excel Cán bộ Khu phố trước khi Import.
+ */
+export async function parseNeighborhoodOfficialsExcel(file, { neighborhoods = [], existingOfficials = [] } = {}) {
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array', raw: false });
+  const firstSheet = wb.SheetNames[0];
+  if (!firstSheet) throw new Error('File Excel không có trang tính nào.');
+
+  const matrix = XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { header: 1, defval: '', blankrows: false });
+  if (!matrix || matrix.length < 2) throw new Error('File Excel chưa có dữ liệu.');
+
+  let headerRowIdx = 0;
+  for (let i = 0; i < Math.min(5, matrix.length); i++) {
+    const rowNorm = matrix[i].map(stripAccents);
+    if (rowNorm.some((c) => c.includes('ho va ten') || c.includes('ho ten'))) {
+      headerRowIdx = i;
+      break;
+    }
+  }
+  const headersNorm = matrix[headerRowIdx].map(stripAccents);
+  const colMap = {
+    neighborhood: findColumnIndex(headersNorm, ['khu pho', 'ma khu pho', 'kp']),
+    role: findColumnIndex(headersNorm, ['chuc danh', 'chuc vu', 'vai tro']),
+    fullName: findColumnIndex(headersNorm, ['ho va ten', 'ho ten']),
+    phone: findColumnIndex(headersNorm, ['so dien thoai', 'sdt', 'dien thoai']),
+  };
+  if (colMap.neighborhood === -1 || colMap.role === -1 || colMap.fullName === -1) {
+    throw new Error('Không nhận diện được các cột bắt buộc ("Khu phố", "Chức danh", "Họ và tên"). Vui lòng dùng File Excel mẫu.');
+  }
+
+  const existingByPhone = new Map();
+  const existingByNbRole = new Map();
+  existingOfficials.forEach((o) => {
+    const p = String(o.phone || '').replace(/\D/g, '');
+    if (p) existingByPhone.set(p, o);
+    if (o.neighborhoodId && o.roleType) existingByNbRole.set(`${o.neighborhoodId}|${o.roleType}`, o);
+  });
+
+  const seenPhone = new Map();
+  const seenNbRole = new Map();
+  const rows = [];
+
+  for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+    const rawRow = matrix[r];
+    if (!rawRow || rawRow.every((c) => String(c ?? '').trim() === '')) continue;
+    const rowNum = r + 1;
+    const getCell = (idx) => (idx >= 0 ? String(rawRow[idx] ?? '').trim() : '');
+
+    const rawNb = getCell(colMap.neighborhood);
+    const rawRole = getCell(colMap.role);
+    const fullName = getCell(colMap.fullName);
+    const rawPhone = getCell(colMap.phone);
+
+    const issues = [];
+    const warnings = [];
+    if (!fullName) issues.push('Thiếu Họ và tên');
+
+    const nbKey = normalizeKey(rawNb);
+    const matchedNb = neighborhoods.find(
+      (n) =>
+        normalizeKey(n.code) === nbKey ||
+        normalizeKey(n.name) === nbKey ||
+        String(n.order || '') === rawNb
+    );
+    if (!matchedNb) {
+      issues.push(`Không tìm thấy "${rawNb}" trong tab 15 Khu phố (hãy bấm Khởi tạo 15 Khu phố trước)`);
+    }
+
+    const roleType = resolveNeighborhoodRole(rawRole);
+    const roleObj = NEIGHBORHOOD_ROLE_OPTIONS.find((x) => x.code === roleType);
+    if (!roleType) {
+      issues.push(`Chức danh "${rawRole}" không hợp lệ (chỉ nhận Bí thư Chi bộ / Trưởng Khu phố / Trưởng Ban CTMT)`);
+    }
+
+    const phone = normalizeVnPhoneFromExcel(rawPhone);
+    if (phone && !isValidVnPhone10(phone)) {
+      issues.push(`SĐT "${rawPhone}" không đúng 10 chữ số`);
+    } else if (rawPhone && phone !== rawPhone.replace(/\D/g, '')) {
+      warnings.push(`Đã tự khôi phục số 0 đầu (${phone})`);
+    }
+
+    if (phone && isValidVnPhone10(phone)) {
+      if (seenPhone.has(phone)) issues.push(`Trùng SĐT với dòng ${seenPhone.get(phone)} trong file`);
+      else seenPhone.set(phone, rowNum);
+    }
+
+    const nbRoleKey = matchedNb && roleType ? `${matchedNb.id}|${roleType}` : '';
+    if (nbRoleKey) {
+      if (seenNbRole.has(nbRoleKey)) issues.push(`Trùng chức danh ${matchedNb.name} với dòng ${seenNbRole.get(nbRoleKey)} trong file`);
+      else seenNbRole.set(nbRoleKey, rowNum);
+    }
+
+    let matchReason = '';
+    let matchedId = null;
+    if (phone && existingByPhone.has(phone)) {
+      const ex = existingByPhone.get(phone);
+      matchedId = ex.id;
+      matchReason = `Trùng SĐT với "${ex.fullName}" (${ex.neighborhoodName})`;
+    } else if (nbRoleKey && existingByNbRole.has(nbRoleKey)) {
+      const ex = existingByNbRole.get(nbRoleKey);
+      matchedId = ex.id;
+      matchReason = `${ex.neighborhoodName} đã có ${ex.roleLabel}: "${ex.fullName}"`;
+    }
+
+    let status = 'valid';
+    if (issues.length > 0) status = 'error';
+    else if (matchedId) status = 'duplicate_existing';
+
+    rows.push({
+      rowNumber: rowNum,
+      status,
+      matchReason,
+      issues,
+      warnings,
+      data: {
+        neighborhoodId: matchedNb?.id || null,
+        neighborhoodName: matchedNb?.name || rawNb,
+        roleType: roleType || '',
+        roleLabel: roleObj?.label || rawRole,
+        fullName,
+        phone,
+      },
+    });
+  }
+
+  return {
+    rows,
+    summary: {
+      total: rows.length,
+      validNew: rows.filter((r) => r.status === 'valid').length,
+      existingMatches: rows.filter((r) => r.status === 'duplicate_existing').length,
+      errors: rows.filter((r) => r.status === 'error').length,
+    },
+  };
 }

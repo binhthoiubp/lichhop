@@ -4,6 +4,7 @@ const GROUP_BASE_RANK = {
   ttpvhcc_leader: 30,
   ncth_vp_staff: 40,
   ttpvhcc_staff: 50,
+  specialist_other: 55,
   other_unit: 60,
 };
 

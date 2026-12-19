@@ -4,7 +4,22 @@ import { requireAuth, sendJson } from '../../_lib/authMiddleware.js';
 import { writeAuditLog } from '../../_lib/audit.js';
 import { sortStaffAutoAfterImport } from '../../_lib/staffSort.js';
 
-const ALLOWED_COLLECTIONS = ['master_staff', 'master_locations', 'master_units', 'master_signers'];
+const ALLOWED_COLLECTIONS = [
+  'master_staff',
+  'master_locations',
+  'master_units',
+  'master_signers',
+  'master_neighborhoods',
+  'master_neighborhood_officials',
+];
+
+const NEIGHBORHOOD_ROLES = {
+  bi_thu: { label: 'Bí thư Chi bộ', rank: 1 },
+  truong_kp: { label: 'Trưởng Khu phố', rank: 2 },
+  truong_ban_ctmt: { label: 'Trưởng Ban công tác Mặt trận', rank: 3 },
+};
+
+const SPECIALIST_GROUPS = new Set(['ncth_vp_staff', 'ttpvhcc_staff', 'specialist_other']);
 
 function normalizeKey(str) {
   return String(str || '')
@@ -24,10 +39,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    const ctx = await requireAuth(req, res, { require2FA: true, allowedRoles: ['admin'] });
-    if (!ctx) return;
-
-    const { user } = ctx;
     const {
       action,
       targetCollection,
@@ -36,8 +47,58 @@ export default async function handler(req, res) {
       orderedIds = [],
       items = [],
       updateExisting = false,
+      defaultStaffCategory = '',
     } = req.body || {};
     const { db, FieldValue } = getFirebaseAdmin();
+
+    // ===== 0. ĐỌC DANH MỤC 15 KHU PHỐ & CÁN BỘ KHU PHỐ (CHO TẤT CẢ TÀI KHOẢN NỘI BỘ) =====
+    if (action === 'list_neighborhoods') {
+      const readCtx = await requireAuth(req, res, { require2FA: true });
+      if (!readCtx) return;
+      const canSeePhone = ['admin', 'office_leader', 'office_staff'].includes(readCtx.user.role);
+
+      const [nbSnap, offSnap] = await Promise.all([
+        db.collection('master_neighborhoods').get(),
+        db.collection('master_neighborhood_officials').get(),
+      ]);
+
+      const neighborhoods = nbSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name || '').localeCompare(String(b.name || ''), 'vi'));
+
+      const nbOrderMap = new Map(neighborhoods.map((n, i) => [n.id, Number(n.order) || i + 1]));
+
+      const officials = offSnap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            neighborhoodId: data.neighborhoodId || null,
+            neighborhoodName: data.neighborhoodName || '',
+            roleType: data.roleType || 'truong_kp',
+            roleLabel: data.roleLabel || NEIGHBORHOOD_ROLES[data.roleType]?.label || '',
+            fullName: data.fullName || '',
+            phoneMasked: data.phoneMasked || '',
+            phone: canSeePhone ? data.phone || '' : '',
+            order: Number(data.order) || 10,
+            isActive: data.isActive !== false,
+          };
+        })
+        .sort((a, b) => {
+          const nDiff = (nbOrderMap.get(a.neighborhoodId) ?? 999) - (nbOrderMap.get(b.neighborhoodId) ?? 999);
+          if (nDiff !== 0) return nDiff;
+          const rDiff = (NEIGHBORHOOD_ROLES[a.roleType]?.rank ?? 9) - (NEIGHBORHOOD_ROLES[b.roleType]?.rank ?? 9);
+          if (rDiff !== 0) return rDiff;
+          return String(a.fullName || '').localeCompare(String(b.fullName || ''), 'vi');
+        });
+
+      return sendJson(res, 200, { neighborhoods, officials });
+    }
+
+    const ctx = await requireAuth(req, res, { require2FA: true, allowedRoles: ['admin'] });
+    if (!ctx) return;
+
+    const { user } = ctx;
 
     // ===== 1. CẬP NHẬT CÀI ĐẶT HỆ THỐNG ĐỘNG =====
     if (action === 'save_settings') {
@@ -139,6 +200,7 @@ export default async function handler(req, res) {
         'ttpvhcc_leader',
         'ncth_vp_staff',
         'ttpvhcc_staff',
+        'specialist_other',
         'other_unit',
       ]);
 
@@ -203,8 +265,18 @@ export default async function handler(req, res) {
           return;
         }
 
-        const staffGroup = VALID_GROUPS.has(raw?.staffGroup) ? raw.staffGroup : 'other_unit';
+        const staffGroup = VALID_GROUPS.has(raw?.staffGroup)
+          ? raw.staffGroup
+          : defaultStaffCategory === 'specialist'
+          ? 'specialist_other'
+          : 'other_unit';
         const isLeaderGroup = ['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(staffGroup);
+        const resolvedCategory =
+          raw?.staffCategory === 'specialist' || raw?.staffCategory === 'leader'
+            ? raw.staffCategory
+            : defaultStaffCategory === 'specialist' || SPECIALIST_GROUPS.has(staffGroup)
+            ? 'specialist'
+            : 'leader';
 
         let unitId = raw?.unitId || null;
         let unitName = String(raw?.unitName || '').trim();
@@ -250,6 +322,7 @@ export default async function handler(req, res) {
           unitId: unitId || null,
           unitName,
           staffGroup,
+          staffCategory: resolvedCategory,
           phoneMasked: phone ? maskPhone(phone) : before?.phoneMasked || '',
           isLeader: raw?.isLeader !== undefined ? Boolean(raw.isLeader) : isLeaderGroup,
           order: orderVal,
@@ -334,6 +407,142 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { success: true, created, updated, skipped, errors });
     }
 
+    // ===== KHỞI TẠO NHANH 15 KHU PHỐ (KP1 -> KP15) =====
+    if (action === 'seed_15_neighborhoods') {
+      const existingSnap = await db.collection('master_neighborhoods').get();
+      const existingCodes = new Set(existingSnap.docs.map((d) => normalizeKey(d.data().code)));
+      const existingNames = new Set(existingSnap.docs.map((d) => normalizeKey(d.data().name)));
+
+      const batch = db.batch();
+      let created = 0;
+      for (let i = 1; i <= 15; i++) {
+        const code = `KP${i}`;
+        const name = `Khu phố ${i}`;
+        if (existingCodes.has(normalizeKey(code)) || existingNames.has(normalizeKey(name))) continue;
+        const ref = db.collection('master_neighborhoods').doc(`kp_${i}`);
+        batch.set(ref, {
+          code,
+          name,
+          address: '',
+          order: i,
+          isActive: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        created += 1;
+      }
+      if (created > 0) await batch.commit();
+
+      await writeAuditLog(req, {
+        action: 'MASTER_DATA_CHANGED',
+        actor: user,
+        targetCollection: 'master_neighborhoods',
+        targetId: 'seed_15',
+        summary: `Khởi tạo danh mục 15 Khu phố (thêm mới ${created} Khu phố)`,
+      });
+
+      return sendJson(res, 200, { success: true, created });
+    }
+
+    // ===== IMPORT EXCEL HÀNG LOẠT CÁN BỘ KHU PHỐ =====
+    if (action === 'bulk_import_neighborhood_officials') {
+      if (!Array.isArray(items) || items.length === 0) {
+        return sendJson(res, 400, { error: 'Danh sách cán bộ Khu phố cần import đang trống.' });
+      }
+      const [nbSnap, offSnap] = await Promise.all([
+        db.collection('master_neighborhoods').get(),
+        db.collection('master_neighborhood_officials').get(),
+      ]);
+
+      const nbLookup = nbSnap.docs.map((d) => ({
+        id: d.id,
+        name: d.data().name || '',
+        order: Number(d.data().order) || 99,
+        keys: [normalizeKey(d.data().code), normalizeKey(d.data().name), String(d.data().order || '')].filter(Boolean),
+      }));
+
+      const existingByPhone = new Map();
+      const existingByNbRole = new Map();
+      offSnap.docs.forEach((d) => {
+        const data = d.data();
+        const p = String(data.phone || '').replace(/\D/g, '');
+        if (p) existingByPhone.set(p, d.id);
+        if (data.neighborhoodId && data.roleType) {
+          existingByNbRole.set(`${data.neighborhoodId}|${data.roleType}`, d.id);
+        }
+      });
+
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+      const batch = db.batch();
+
+      items.forEach((raw) => {
+        const fullName = String(raw?.fullName || '').trim();
+        const roleType = NEIGHBORHOOD_ROLES[raw?.roleType] ? raw.roleType : null;
+        if (!fullName || !roleType) {
+          skipped += 1;
+          return;
+        }
+        const phone = String(raw?.phone || '').replace(/\D/g, '');
+        if (phone && !isValidVnPhone10(phone)) {
+          skipped += 1;
+          return;
+        }
+        let nbObj = raw?.neighborhoodId ? nbLookup.find((n) => n.id === raw.neighborhoodId) : null;
+        if (!nbObj && raw?.neighborhoodName) {
+          const nk = normalizeKey(raw.neighborhoodName);
+          nbObj = nbLookup.find((n) => n.keys.includes(nk));
+        }
+        if (!nbObj) {
+          skipped += 1;
+          return;
+        }
+
+        const nbRoleKey = `${nbObj.id}|${roleType}`;
+        const matchedId = (phone && existingByPhone.get(phone)) || existingByNbRole.get(nbRoleKey) || null;
+        if (matchedId && !updateExisting) {
+          skipped += 1;
+          return;
+        }
+
+        const ref = matchedId
+          ? db.collection('master_neighborhood_officials').doc(matchedId)
+          : db.collection('master_neighborhood_officials').doc();
+        batch.set(
+          ref,
+          {
+            neighborhoodId: nbObj.id,
+            neighborhoodName: nbObj.name,
+            roleType,
+            roleLabel: NEIGHBORHOOD_ROLES[roleType].label,
+            fullName,
+            phone,
+            phoneMasked: phone ? maskPhone(phone) : '',
+            order: nbObj.order * 10 + NEIGHBORHOOD_ROLES[roleType].rank,
+            isActive: true,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+        if (phone) existingByPhone.set(phone, ref.id);
+        existingByNbRole.set(nbRoleKey, ref.id);
+        if (matchedId) updated += 1;
+        else created += 1;
+      });
+
+      if (created + updated > 0) await batch.commit();
+
+      await writeAuditLog(req, {
+        action: 'MASTER_DATA_CHANGED',
+        actor: user,
+        targetCollection: 'master_neighborhood_officials',
+        targetId: 'bulk_import',
+        summary: `Import Excel Cán bộ Khu phố: thêm mới ${created}, cập nhật ${updated}, bỏ qua ${skipped}`,
+      });
+
+      return sendJson(res, 200, { success: true, created, updated, skipped });
+    }
+
     if (action === 'upsert') {
       const isEdit = Boolean(id);
       const ref = isEdit ? db.collection(targetCollection).doc(id) : db.collection(targetCollection).doc();
@@ -359,6 +568,12 @@ export default async function handler(req, res) {
 
         const staffGroup = String(payload.staffGroup || 'other_unit');
         const isLeaderGroup = ['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(staffGroup);
+        const staffCategory =
+          payload.staffCategory === 'specialist' || payload.staffCategory === 'leader'
+            ? payload.staffCategory
+            : SPECIALIST_GROUPS.has(staffGroup)
+            ? 'specialist'
+            : 'leader';
 
         const staffData = {
           fullName: String(payload.fullName || '').trim(),
@@ -367,6 +582,7 @@ export default async function handler(req, res) {
           unitId: payload.unitId || null,
           unitName: String(payload.unitName || '').trim(),
           staffGroup,
+          staffCategory,
           phoneMasked: phone ? maskPhone(phone) : payload.keepExistingPhone ? before?.phoneMasked || '' : '',
           isLeader: payload.isLeader !== undefined ? Boolean(payload.isLeader) : isLeaderGroup,
           order: Number(payload.order) || 10,
@@ -508,6 +724,108 @@ export default async function handler(req, res) {
           summary: `${isEdit ? 'Cập nhật' : 'Thêm mới'} thẩm quyền ký "${signerData.label}" — ${signerData.signerFullName}`,
           beforeData: before ? { label: before.label, signerFullName: before.signerFullName } : null,
           afterData: { label: signerData.label, signerFullName: signerData.signerFullName },
+        });
+        return sendJson(res, 200, { success: true, id: ref.id });
+      }
+
+      if (targetCollection === 'master_neighborhoods') {
+        const nbCode = String(payload.code || '').trim().toUpperCase();
+        const nbName = String(payload.name || '').trim();
+        if (!nbCode || !nbName) {
+          return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ Mã Khu phố và Tên Khu phố.' });
+        }
+        const allNb = await db.collection('master_neighborhoods').get();
+        const dupCode = allNb.docs.find((d) => d.id !== ref.id && normalizeKey(d.data().code) === normalizeKey(nbCode));
+        if (dupCode) {
+          return sendJson(res, 409, { error: `Mã Khu phố "${nbCode}" đã tồn tại (${dupCode.data().name}).` });
+        }
+        const dupName = allNb.docs.find((d) => d.id !== ref.id && normalizeKey(d.data().name) === normalizeKey(nbName));
+        if (dupName) {
+          return sendJson(res, 409, { error: `Tên "${nbName}" đã tồn tại trong danh mục Khu phố.` });
+        }
+
+        const nbData = {
+          code: nbCode,
+          name: nbName,
+          address: String(payload.address || '').trim(),
+          order: Number(payload.order) || allNb.size + 1,
+          isActive: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        await ref.set(nbData, { merge: true });
+        await writeAuditLog(req, {
+          action: 'MASTER_DATA_CHANGED',
+          actor: user,
+          targetCollection,
+          targetId: ref.id,
+          summary: `${isEdit ? 'Cập nhật' : 'Thêm mới'} Khu phố "${nbData.name}" (${nbData.code})`,
+          beforeData: before ? { code: before.code, name: before.name } : null,
+          afterData: { code: nbData.code, name: nbData.name },
+        });
+        return sendJson(res, 200, { success: true, id: ref.id });
+      }
+
+      if (targetCollection === 'master_neighborhood_officials') {
+        const fullName = String(payload.fullName || '').trim();
+        const neighborhoodId = String(payload.neighborhoodId || '').trim();
+        const roleType = String(payload.roleType || '').trim();
+        if (!fullName || !neighborhoodId || !NEIGHBORHOOD_ROLES[roleType]) {
+          return sendJson(res, 400, { error: 'Vui lòng nhập đầy đủ Khu phố, Chức danh và Họ và tên.' });
+        }
+
+        const phone = String(payload.phone || '').replace(/\D/g, '');
+        if (phone && !isValidVnPhone10(phone)) {
+          return sendJson(res, 400, { error: 'Số điện thoại phải đúng 10 chữ số Việt Nam.' });
+        }
+
+        const nbSnap = await db.collection('master_neighborhoods').doc(neighborhoodId).get();
+        if (!nbSnap.exists) {
+          return sendJson(res, 400, { error: 'Khu phố đã chọn không tồn tại trong danh mục.' });
+        }
+        const nbInfo = nbSnap.data();
+
+        const allOff = await db.collection('master_neighborhood_officials').get();
+        if (phone) {
+          const dupPhone = allOff.docs.find(
+            (d) => d.id !== ref.id && String(d.data().phone || '').replace(/\D/g, '') === phone
+          );
+          if (dupPhone) {
+            return sendJson(res, 409, {
+              error: `Số điện thoại "${phone}" đã được gắn cho "${dupPhone.data().fullName}" (${dupPhone.data().neighborhoodName}).`,
+            });
+          }
+        }
+        const dupRole = allOff.docs.find(
+          (d) => d.id !== ref.id && d.data().neighborhoodId === neighborhoodId && d.data().roleType === roleType
+        );
+        if (dupRole) {
+          return sendJson(res, 409, {
+            error: `${nbInfo.name} đã có ${NEIGHBORHOOD_ROLES[roleType].label}: "${dupRole.data().fullName}". Vui lòng sửa trực tiếp bản ghi cũ thay vì tạo trùng.`,
+          });
+        }
+
+        const finalPhone = phone || (payload.keepExistingPhone ? before?.phone || '' : '');
+        const offData = {
+          neighborhoodId,
+          neighborhoodName: nbInfo.name,
+          roleType,
+          roleLabel: NEIGHBORHOOD_ROLES[roleType].label,
+          fullName,
+          phone: finalPhone,
+          phoneMasked: finalPhone ? maskPhone(finalPhone) : '',
+          order: (Number(nbInfo.order) || 99) * 10 + NEIGHBORHOOD_ROLES[roleType].rank,
+          isActive: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        await ref.set(offData, { merge: true });
+        await writeAuditLog(req, {
+          action: 'MASTER_DATA_CHANGED',
+          actor: user,
+          targetCollection,
+          targetId: ref.id,
+          summary: `${isEdit ? 'Cập nhật' : 'Thêm mới'} ${offData.roleLabel} ${offData.neighborhoodName}: "${offData.fullName}"`,
+          beforeData: before ? { fullName: before.fullName, roleLabel: before.roleLabel, neighborhoodName: before.neighborhoodName } : null,
+          afterData: { fullName: offData.fullName, roleLabel: offData.roleLabel, neighborhoodName: offData.neighborhoodName },
         });
         return sendJson(res, 200, { success: true, id: ref.id });
       }

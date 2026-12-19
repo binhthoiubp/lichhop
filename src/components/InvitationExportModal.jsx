@@ -5,6 +5,7 @@ import { db } from '../services/firebase';
 import { exportBatchInvitationsDocx } from '../services/docxExporter';
 import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
+import { apiRequest } from '../services/apiClient';
 import { sortStaffList } from '../utils/staffSort';
 
 /**
@@ -17,6 +18,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
   const [signers, setSigners] = useState([]);
   const [masterStaff, setMasterStaff] = useState([]);
   const [masterUnits, setMasterUnits] = useState([]);
+  const [nbOfficials, setNbOfficials] = useState([]);
   const [selectedSignerId, setSelectedSignerId] = useState('');
   const [docNumber, setDocNumber] = useState('');
   const [includePortalInfo, setIncludePortalInfo] = useState(Boolean(meetingPin));
@@ -24,9 +26,10 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
   const [receiversText, setReceiversText] = useState('Như trên;\nCT, các PCT UBND phường;\nLưu: VT.');
   const [invitees, setInvitees] = useState([]);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerTab, setPickerTab] = useState('staff'); // 'staff' | 'units'
+  const [pickerTab, setPickerTab] = useState('staff'); // 'staff' | 'units' | 'nb_officials'
   const [pickedStaffIds, setPickedStaffIds] = useState([]);
   const [pickedUnitIds, setPickedUnitIds] = useState([]);
+  const [pickedNbIds, setPickedNbIds] = useState([]);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
 
@@ -36,6 +39,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
     setPickerOpen(false);
     setPickedStaffIds([]);
     setPickedUnitIds([]);
+    setPickedNbIds([]);
     setPreparationNote(meeting?.note || '');
     setInvitees(
       Array.isArray(meeting?.invitees) && meeting.invitees.length > 0
@@ -55,6 +59,15 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
         if (sgList.length > 0) setSelectedSignerId(sgList[0].id);
         setMasterStaff(sortStaffList(stSnap.docs.map((d) => ({ id: d.id, ...d.data() }))));
         setMasterUnits(uSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        try {
+          const nbRes = await apiRequest('/api/admin/master-data', {
+            method: 'POST',
+            body: { action: 'list_neighborhoods' },
+          });
+          setNbOfficials(nbRes.officials || []);
+        } catch {
+          setNbOfficials([]);
+        }
       } catch (e) {
         console.error(e);
       }
@@ -100,6 +113,18 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
       }
     });
 
+    pickedNbIds.forEach((oid) => {
+      const o = nbOfficials.find((x) => x.id === oid);
+      if (o) {
+        added.push({
+          recipientName: `${o.roleType === 'bi_thu' ? 'Đồng chí' : 'Ông/Bà'} ${o.fullName}`,
+          recipientTitle: o.roleLabel || '',
+          unitName: o.neighborhoodName || '',
+          salutation: o.roleType === 'bi_thu' ? 'Đồng chí' : 'Ông/Bà',
+        });
+      }
+    });
+
     if (added.length > 0) {
       setInvitees((prev) => {
         const nonEmpty = prev.filter((r) => r.recipientName.trim() || r.unitName.trim());
@@ -110,6 +135,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
     }
     setPickedStaffIds([]);
     setPickedUnitIds([]);
+    setPickedNbIds([]);
     setPickerOpen(false);
   };
 
@@ -221,7 +247,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
             {pickerOpen && (
               <div className="rounded-2xl border border-gov-200 bg-gov-50/60 p-3.5 space-y-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
                       onClick={() => setPickerTab('staff')}
@@ -229,7 +255,7 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
                         pickerTab === 'staff' ? 'bg-gov-700 text-white' : 'bg-white text-slate-600'
                       }`}
                     >
-                      Cán bộ / Lãnh đạo ({masterStaff.length})
+                      Cán bộ / Công chức ({masterStaff.length})
                     </button>
                     <button
                       type="button"
@@ -240,16 +266,47 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
                     >
                       Đơn vị ({masterUnits.length})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerTab('nb_officials')}
+                      className={`rounded-lg px-3 py-1 font-bold ${
+                        pickerTab === 'nb_officials' ? 'bg-gov-700 text-white' : 'bg-white text-slate-600'
+                      }`}
+                    >
+                      Cán bộ Khu phố ({nbOfficials.length})
+                    </button>
                   </div>
                   <button
                     type="button"
                     onClick={applyQuickPick}
-                    disabled={pickedStaffIds.length === 0 && pickedUnitIds.length === 0}
+                    disabled={pickedStaffIds.length === 0 && pickedUnitIds.length === 0 && pickedNbIds.length === 0}
                     className="btn-primary py-1 px-3 text-xs"
                   >
-                    <Check className="h-3.5 w-3.5" /> Thêm ({pickedStaffIds.length + pickedUnitIds.length})
+                    <Check className="h-3.5 w-3.5" /> Thêm ({pickedStaffIds.length + pickedUnitIds.length + pickedNbIds.length})
                   </button>
                 </div>
+
+                {pickerTab === 'nb_officials' && nbOfficials.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { role: 'bi_thu', label: 'Chọn tất cả Bí thư Chi bộ' },
+                      { role: 'truong_kp', label: 'Chọn tất cả Trưởng Khu phố' },
+                      { role: 'truong_ban_ctmt', label: 'Chọn tất cả Trưởng Ban CTMT' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.role}
+                        type="button"
+                        onClick={() => {
+                          const ids = nbOfficials.filter((o) => o.roleType === preset.role).map((o) => o.id);
+                          setPickedNbIds((prev) => Array.from(new Set([...prev, ...ids])));
+                        }}
+                        className="rounded-lg border border-gov-200 bg-white px-2 py-1 text-[11px] font-semibold text-gov-800 hover:bg-gov-100"
+                      >
+                        + {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl bg-white p-2.5 sm:grid-cols-2">
                   {pickerTab === 'staff'
@@ -265,7 +322,8 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
                           </span>
                         </label>
                       ))
-                    : masterUnits.map((u) => (
+                    : pickerTab === 'units'
+                    ? masterUnits.map((u) => (
                         <label key={u.id} className="flex cursor-pointer items-center gap-2 rounded p-1 hover:bg-slate-50">
                           <input
                             type="checkbox"
@@ -273,6 +331,18 @@ export default function InvitationExportModal({ open, onClose, meeting, meetingP
                             onChange={() => togglePick(pickedUnitIds, setPickedUnitIds, u.id)}
                           />
                           <span className="truncate font-semibold">{u.name}</span>
+                        </label>
+                      ))
+                    : nbOfficials.map((o) => (
+                        <label key={o.id} className="flex cursor-pointer items-center gap-2 rounded p-1 hover:bg-slate-50">
+                          <input
+                            type="checkbox"
+                            checked={pickedNbIds.includes(o.id)}
+                            onChange={() => togglePick(pickedNbIds, setPickedNbIds, o.id)}
+                          />
+                          <span className="truncate">
+                            <strong>{o.fullName}</strong> — {o.roleLabel} ({o.neighborhoodName})
+                          </span>
                         </label>
                       ))}
                 </div>

@@ -856,7 +856,7 @@ const server = http.createServer(async (req, res) => {
     // ===== API ADMIN MASTER DATA & SETTINGS =====
     if (pathname === '/api/admin/master-data' && req.method === 'POST') {
       const ctx = parseBearerUser(req);
-      if (!ctx || ctx.user.role !== 'admin') return sendJson(res, 403, { error: 'Chỉ Admin có quyền.' });
+      const body = await readJsonBody(req);
       const {
         action,
         targetCollection,
@@ -865,7 +865,19 @@ const server = http.createServer(async (req, res) => {
         orderedIds = [],
         items = [],
         updateExisting = false,
-      } = await readJsonBody(req);
+        defaultStaffCategory = '',
+      } = body;
+      if (action === 'list_neighborhoods') {
+        if (!ctx) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+        const neighborhoods = listCollection('master_neighborhoods')
+          .map(({ id: nid, data }) => ({ id: nid, ...data }))
+          .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+        const officials = listCollection('master_neighborhood_officials')
+          .map(({ id: oid, data }) => ({ id: oid, ...data }))
+          .sort((a, b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+        return sendJson(res, 200, { neighborhoods, officials });
+      }
+      if (!ctx || ctx.user.role !== 'admin') return sendJson(res, 403, { error: 'Chỉ Admin có quyền.' });
       if (action === 'save_settings') {
         setDoc('system_settings/default', { ...payload, updatedAt: tsObj(), updatedBy: ctx.user.uid }, true);
         addAudit(ctx.user, 'SETTINGS_UPDATED', 'system_settings', 'default', `Cập nhật Cài đặt Hệ thống (${payload.orgName})`);
@@ -942,6 +954,44 @@ const server = http.createServer(async (req, res) => {
         });
         addAudit(ctx.user, 'MASTER_DATA_CHANGED', 'master_staff', 'bulk_import', `Import Excel cán bộ & tự động sắp xếp: thêm ${created}, cập nhật ${updated}, bỏ qua ${skipped}`);
         return sendJson(res, 200, { success: true, created, updated, skipped, errors: [] });
+      }
+      if (action === 'seed_15_neighborhoods') {
+        let created = 0;
+        for (let i = 1; i <= 15; i++) {
+          if (!getDoc(`master_neighborhoods/kp_${i}`)) {
+            setDoc(`master_neighborhoods/kp_${i}`, { code: `KP${i}`, name: `Khu phố ${i}`, address: '', order: i, isActive: true });
+            created += 1;
+          }
+        }
+        addAudit(ctx.user, 'MASTER_DATA_CHANGED', 'master_neighborhoods', 'seed_15', `Khởi tạo ${created} Khu phố`);
+        return sendJson(res, 200, { success: true, created });
+      }
+      if (action === 'bulk_import_neighborhood_officials') {
+        let created = 0;
+        let updated = 0;
+        let skipped = 0;
+        const ROLE_LBL = { bi_thu: 'Bí thư Chi bộ', truong_kp: 'Trưởng Khu phố', truong_ban_ctmt: 'Trưởng Ban công tác Mặt trận' };
+        for (const item of items) {
+          if (!item?.fullName || !item?.neighborhoodId || !ROLE_LBL[item?.roleType]) {
+            skipped += 1;
+            continue;
+          }
+          const oid = `nb_off_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const phone = String(item.phone || '').replace(/\D/g, '');
+          setDoc(`master_neighborhood_officials/${oid}`, {
+            neighborhoodId: item.neighborhoodId,
+            neighborhoodName: item.neighborhoodName || '',
+            roleType: item.roleType,
+            roleLabel: ROLE_LBL[item.roleType],
+            fullName: item.fullName,
+            phone,
+            phoneMasked: phone ? maskPhone(phone) : '',
+            order: 10,
+            isActive: true,
+          });
+          created += 1;
+        }
+        return sendJson(res, 200, { success: true, created, updated, skipped });
       }
       if (action === 'upsert') {
         const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();

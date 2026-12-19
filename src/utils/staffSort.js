@@ -4,8 +4,18 @@ const GROUP_BASE_RANK = {
   ttpvhcc_leader: 30,
   ncth_vp_staff: 40,
   ttpvhcc_staff: 50,
+  specialist_other: 55,
   other_unit: 60,
 };
+
+export const SPECIALIST_GROUPS = new Set(['ncth_vp_staff', 'ttpvhcc_staff', 'specialist_other']);
+
+export function isSpecialistStaff(staff) {
+  if (!staff) return false;
+  if (staff.staffCategory === 'specialist') return true;
+  if (staff.staffCategory === 'leader') return false;
+  return SPECIALIST_GROUPS.has(staff.staffGroup);
+}
 
 function getVnNameSortKey(fullName) {
   const parts = String(fullName || '')

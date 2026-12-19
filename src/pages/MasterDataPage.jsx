@@ -22,21 +22,36 @@ import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
 import { useAuth } from '../contexts/AuthContext';
 import { isValidVnPhone10 } from '../utils/phoneMask';
-import { sortStaffList, sortStaffByHierarchyOnly } from '../utils/staffSort';
-import { downloadStaffImportTemplate, parseStaffExcelFile } from '../utils/staffExcel';
+import { sortStaffList, sortStaffByHierarchyOnly, isSpecialistStaff } from '../utils/staffSort';
+import {
+  downloadStaffImportTemplate,
+  downloadSpecialistImportTemplate,
+  parseStaffExcelFile,
+} from '../utils/staffExcel';
+import NeighborhoodTabs from '../components/NeighborhoodTabs';
 
 const normalizeKey = (str) => String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
-const STAFF_GROUP_LABELS = {
+const LEADER_GROUP_LABELS = {
   ubnd_leader: 'Lãnh đạo UBND phường',
   vp_leader: 'Lãnh đạo Văn phòng',
   ttpvhcc_leader: 'Lãnh đạo TTPVHCC',
-  ncth_vp_staff: 'Chuyên viên Văn phòng (Tổ NCTH)',
-  ttpvhcc_staff: 'Chuyên viên TTPVHCC',
   other_unit: 'Phòng chuyên môn khác',
 };
 
+const SPECIALIST_GROUP_LABELS = {
+  ncth_vp_staff: 'Chuyên viên Văn phòng (Tổ NCTH)',
+  ttpvhcc_staff: 'Chuyên viên TTPVHCC',
+  specialist_other: 'Chuyên viên phòng chuyên môn khác',
+};
+
+const STAFF_GROUP_LABELS = {
+  ...LEADER_GROUP_LABELS,
+  ...SPECIALIST_GROUP_LABELS,
+};
+
 const EMPTY_STAFF = { fullName: '', shortTitle: '', fullTitle: '', unitId: '', staffGroup: 'other_unit', phone: '', isLeader: false, order: '' };
+const EMPTY_SPECIALIST = { fullName: '', shortTitle: '', fullTitle: '', unitId: '', staffGroup: 'ncth_vp_staff', phone: '', isLeader: false, order: '' };
 const EMPTY_LOC = { name: '', type: 'internal_room', address: '', capacity: 30, order: 10 };
 const EMPTY_UNIT = { code: '', name: '', shortName: '', order: 10 };
 const EMPTY_SIGNER = { label: '', headingLinesText: 'TL. CHỦ TỊCH\nCHÁNH VĂN PHÒNG', signerFullName: '', order: 10 };
@@ -50,6 +65,8 @@ export default function MasterDataPage() {
   const [locations, setLocations] = useState([]);
   const [units, setUnits] = useState([]);
   const [signers, setSigners] = useState([]);
+  const [neighborhoods, setNeighborhoods] = useState([]);
+  const [nbOfficials, setNbOfficials] = useState([]);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -87,6 +104,17 @@ export default function MasterDataPage() {
         });
         setPrivatePhones(map);
       }
+
+      try {
+        const nbRes = await apiRequest('/api/admin/master-data', {
+          method: 'POST',
+          body: { action: 'list_neighborhoods' },
+        });
+        setNeighborhoods(nbRes.neighborhoods || []);
+        setNbOfficials(nbRes.officials || []);
+      } catch {
+        // ignore if not loaded yet
+      }
     } catch (err) {
       setError(err.message);
     }
@@ -96,9 +124,14 @@ export default function MasterDataPage() {
     loadAll();
   }, []);
 
-  const cancelEdit = () => {
+  const leaderStaff = staff.filter((s) => !isSpecialistStaff(s));
+  const specialistStaff = staff.filter((s) => isSpecialistStaff(s));
+  const isSpecialistTab = tab === 'specialists';
+  const activeStaffList = isSpecialistTab ? specialistStaff : leaderStaff;
+
+  const cancelEdit = (targetTab = tab) => {
     setEditingId(null);
-    setStaffForm(EMPTY_STAFF);
+    setStaffForm(targetTab === 'specialists' ? EMPTY_SPECIALIST : EMPTY_STAFF);
     setLocForm(EMPTY_LOC);
     setUnitForm(EMPTY_UNIT);
     setSignerForm(EMPTY_SIGNER);
@@ -106,7 +139,7 @@ export default function MasterDataPage() {
 
   const switchTab = (nextTab) => {
     setTab(nextTab);
-    cancelEdit();
+    cancelEdit(nextTab);
     setError('');
     setSuccess('');
   };
@@ -143,13 +176,19 @@ export default function MasterDataPage() {
           id: editingId,
           payload: {
             ...staffForm,
+            staffCategory: isSpecialistTab ? 'specialist' : 'leader',
+            isLeader: isSpecialistTab ? false : Boolean(staffForm.isLeader),
             order: resolvedOrder,
             unitName: unitObj?.name || '',
             keepExistingPhone: Boolean(editingId && !staffForm.phone && privatePhones[editingId]),
           },
         },
       });
-      setSuccess(editingId ? 'Đã cập nhật cán bộ & ghi Audit Log.' : 'Đã thêm cán bộ mới & ghi Audit Log.');
+      setSuccess(
+        editingId
+          ? `Đã cập nhật ${isSpecialistTab ? 'công chức / chuyên viên' : 'cán bộ / lãnh đạo'} & ghi Audit Log.`
+          : `Đã thêm ${isSpecialistTab ? 'công chức / chuyên viên' : 'cán bộ / lãnh đạo'} mới & ghi Audit Log.`
+      );
       cancelEdit();
       await loadAll();
     } catch (err) {
@@ -321,7 +360,11 @@ export default function MasterDataPage() {
           action: 'bulk_import_staff',
           targetCollection: 'master_staff',
           updateExisting: updateExistingOnImport,
-          items: rowsToSend.map((r) => r.data),
+          defaultStaffCategory: isSpecialistTab ? 'specialist' : 'leader',
+          items: rowsToSend.map((r) => ({
+            ...r.data,
+            staffCategory: isSpecialistTab ? 'specialist' : 'leader',
+          })),
         },
       });
       setImportPreview(null);
@@ -369,7 +412,10 @@ export default function MasterDataPage() {
 
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'staff', label: `Cán bộ / Lãnh đạo (${staff.length})` },
+          { id: 'staff', label: `Cán bộ / Lãnh đạo (${leaderStaff.length})` },
+          { id: 'specialists', label: `Công chức / Chuyên viên (${specialistStaff.length})` },
+          { id: 'nb_officials', label: `Cán bộ Khu phố (${nbOfficials.length})` },
+          { id: 'neighborhoods', label: `Khu phố (${neighborhoods.length})` },
           { id: 'locations', label: `Phòng họp & Địa điểm (${locations.length})` },
           { id: 'units', label: `Đơn vị (${units.length})` },
           { id: 'signers', label: `Thẩm quyền ký (${signers.length})` },
@@ -386,8 +432,8 @@ export default function MasterDataPage() {
         ))}
       </div>
 
-      {/* TAB 1: CÁN BỘ / LÃNH ĐẠO */}
-      {tab === 'staff' && (
+      {/* TAB 1 (CÁN BỘ / LÃNH ĐẠO) & TAB 2 (CÔNG CHỨC / CHUYÊN VIÊN) */}
+      {(tab === 'staff' || tab === 'specialists') && (
         <div className="space-y-4">
           {isAdmin && (
             <form
@@ -404,14 +450,14 @@ export default function MasterDataPage() {
               <input
                 required
                 className="input-field"
-                placeholder="Viết tắt (Lịch tuần: CT. UBND) *"
+                placeholder={isSpecialistTab ? 'Viết tắt (VD: CV.VP, CV.TTPVHCC) *' : 'Viết tắt (Lịch tuần: CT. UBND) *'}
                 value={staffForm.shortTitle}
                 onChange={(e) => setStaffForm({ ...staffForm, shortTitle: e.target.value })}
               />
               <input
                 required
                 className="input-field"
-                placeholder="Chức danh đầy đủ (Giấy mời) *"
+                placeholder={isSpecialistTab ? 'Chức danh đầy đủ (VD: Chuyên viên Văn phòng) *' : 'Chức danh đầy đủ (Giấy mời) *'}
                 value={staffForm.fullTitle}
                 onChange={(e) => setStaffForm({ ...staffForm, fullTitle: e.target.value })}
               />
@@ -435,11 +481,11 @@ export default function MasterDataPage() {
                   setStaffForm({
                     ...staffForm,
                     staffGroup: grp,
-                    isLeader: ['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(grp),
+                    isLeader: isSpecialistTab ? false : ['ubnd_leader', 'vp_leader', 'ttpvhcc_leader'].includes(grp),
                   });
                 }}
               >
-                {Object.entries(STAFF_GROUP_LABELS).map(([k, v]) => (
+                {Object.entries(isSpecialistTab ? SPECIALIST_GROUP_LABELS : LEADER_GROUP_LABELS).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
                   </option>
@@ -454,14 +500,16 @@ export default function MasterDataPage() {
               />
               <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-3">
                 <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={staffForm.isLeader}
-                      onChange={(e) => setStaffForm({ ...staffForm, isLeader: e.target.checked })}
-                    />
-                    Kiểm tra trùng lịch Lãnh đạo
-                  </label>
+                  {!isSpecialistTab && (
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={staffForm.isLeader}
+                        onChange={(e) => setStaffForm({ ...staffForm, isLeader: e.target.checked })}
+                      />
+                      Kiểm tra trùng lịch Lãnh đạo
+                    </label>
+                  )}
                   <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                     <span>STT:</span>
                     <input
@@ -484,13 +532,17 @@ export default function MasterDataPage() {
 
           <div className="card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 text-xs">
-              <span className="font-bold text-slate-700">Danh sách Cán bộ</span>
+              <span className="font-bold text-slate-700">
+                {isSpecialistTab ? 'Danh sách Công chức / Chuyên viên' : 'Danh sách Cán bộ / Lãnh đạo'}
+              </span>
               <div className="flex flex-wrap items-center gap-2">
                 {isAdmin && (
                   <>
                     <button
                       type="button"
-                      onClick={() => downloadStaffImportTemplate(units)}
+                      onClick={() =>
+                        isSpecialistTab ? downloadSpecialistImportTemplate(units) : downloadStaffImportTemplate(units)
+                      }
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
                       title="Tải file Excel mẫu có sẵn bảng mã Đơn vị & Nhóm chức vụ"
                     >
@@ -501,7 +553,7 @@ export default function MasterDataPage() {
                       type="button"
                       onClick={() => excelInputRef.current?.click()}
                       className="inline-flex items-center gap-1 rounded-lg border border-gov-200 bg-gov-50 px-2.5 py-1 font-semibold text-gov-800 hover:bg-gov-100"
-                      title="Nhập nhanh hàng loạt cán bộ/lãnh đạo từ file Excel (.xlsx, .xls, .csv)"
+                      title="Nhập nhanh hàng loạt từ file Excel (.xlsx, .xls, .csv)"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       Import Excel
@@ -515,7 +567,7 @@ export default function MasterDataPage() {
                     />
                   </>
                 )}
-                {isAdmin && staff.length > 1 && (
+                {isAdmin && !isSpecialistTab && leaderStaff.length > 1 && (
                   <button
                     type="button"
                     onClick={handleAutoSortStaff}
@@ -551,7 +603,16 @@ export default function MasterDataPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {staff.map((s, idx) => (
+                  {activeStaffList.length === 0 && (
+                    <tr>
+                      <td colSpan={isAdmin ? 7 : 6} className="px-4 py-8 text-center text-slate-400">
+                        {isSpecialistTab
+                          ? 'Chưa có công chức / chuyên viên nào. Bạn có thể thêm trực tiếp hoặc Import Excel.'
+                          : 'Chưa có cán bộ / lãnh đạo nào.'}
+                      </td>
+                    </tr>
+                  )}
+                  {activeStaffList.map((s, idx) => (
                     <tr key={s.id} className={editingId === s.id ? 'bg-gov-50' : 'hover:bg-slate-50'}>
                       <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
                       <td className="px-4 py-2.5 font-bold text-slate-900">{s.fullName}</td>
@@ -573,7 +634,7 @@ export default function MasterDataPage() {
                           <button
                             type="button"
                             disabled={idx === 0}
-                            onClick={() => handleMoveItem('master_staff', staff, idx, -1)}
+                            onClick={() => handleMoveItem('master_staff', activeStaffList, idx, -1)}
                             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
                             title="Đưa lên trên"
                           >
@@ -581,8 +642,8 @@ export default function MasterDataPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={idx === staff.length - 1}
-                            onClick={() => handleMoveItem('master_staff', staff, idx, 1)}
+                            disabled={idx === activeStaffList.length - 1}
+                            onClick={() => handleMoveItem('master_staff', activeStaffList, idx, 1)}
                             className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
                             title="Đưa xuống dưới"
                           >
@@ -619,6 +680,22 @@ export default function MasterDataPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB CÁN BỘ KHU PHỐ & TAB 15 KHU PHỐ */}
+      {(tab === 'nb_officials' || tab === 'neighborhoods') && (
+        <NeighborhoodTabs
+          tab={tab}
+          isAdmin={isAdmin}
+          isOffice={isOffice}
+          neighborhoods={neighborhoods}
+          officials={nbOfficials}
+          showPhones={showPhones}
+          setShowPhones={setShowPhones}
+          onReload={loadAll}
+          setError={setError}
+          setSuccess={setSuccess}
+        />
       )}
 
       {/* TAB 2: PHÒNG HỌP & ĐỊA ĐIỂM */}

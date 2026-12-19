@@ -131,6 +131,16 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /master_neighborhoods/{id} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
+    match /master_neighborhood_officials/{id} {
+      allow read: if isInternal();
+      allow write: if isAdmin();
+    }
+
     // ===== 4. LỊCH CÔNG TÁC TUẦN (HEADER) =====
     match /weekly_schedules/{weekKey} {
       allow read: if isInternal();
