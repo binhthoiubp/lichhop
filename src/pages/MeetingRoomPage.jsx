@@ -98,15 +98,35 @@ export default function MeetingRoomPage() {
       setMeeting(mData);
       setCheckInChannel(mData.meetingFormat === 'online' ? 'online_direct' : 'in_person_qr');
 
+      const rawLinks =
+        Array.isArray(mData.delegateDocLinks) && mData.delegateDocLinks.length > 0
+          ? mData.delegateDocLinks
+          : mData.delegateDocUrl
+          ? [{ title: 'Tài liệu cuộc họp', url: mData.delegateDocUrl }]
+          : [];
+      const firstLinkDoc =
+        rawLinks.length > 0
+          ? {
+              id: 'ext_link_0',
+              title: rawLinks[0].title || 'Tài liệu 1',
+              sourceKind: 'external_link',
+              externalUrl: rawLinks[0].url,
+            }
+          : null;
+
       try {
         const docsSnap = await getDocs(
           query(collection(db, 'meetings', meetingId, 'documents'), orderBy('uploadedAt', 'desc'))
         );
         const docList = docsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
         setDocuments(docList);
-        if (docList.length > 0 && !selectedDoc) setSelectedDoc(docList[0]);
+        if (!selectedDoc) {
+          if (firstLinkDoc) setSelectedDoc(firstLinkDoc);
+          else if (docList.length > 0) setSelectedDoc(docList[0]);
+        }
       } catch {
         setDocuments([]);
+        if (!selectedDoc && firstLinkDoc) setSelectedDoc(firstLinkDoc);
       }
 
       try {
@@ -328,6 +348,21 @@ export default function MeetingRoomPage() {
   const portalUrl = `${appOrigin}/portal/${meeting.id}`;
   const hasGuestDocLink = Boolean(meeting.guestDocUrl);
   const guestQrTargetUrl = meeting.guestDocUrl || portalUrl;
+  const delegateLinkItems = (
+    Array.isArray(meeting.delegateDocLinks) && meeting.delegateDocLinks.length > 0
+      ? meeting.delegateDocLinks
+      : meeting.delegateDocUrl
+      ? [{ title: 'Tài liệu cuộc họp', url: meeting.delegateDocUrl }]
+      : []
+  )
+    .filter((d) => d?.url)
+    .map((d, idx) => ({
+      id: `ext_link_${idx}`,
+      title: d.title || `Tài liệu ${idx + 1}`,
+      sourceKind: 'external_link',
+      externalUrl: d.url,
+    }));
+  const totalDocsCount = delegateLinkItems.length + documents.length;
 
   const handleCopyText = async (key, text) => {
     try {
@@ -468,7 +503,7 @@ export default function MeetingRoomPage() {
         {/* 3 Tab chính lớn, dễ bấm */}
         <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
           {[
-            { id: 'docs', label: `Tài liệu (${documents.length})`, icon: FileText },
+            { id: 'docs', label: `Tài liệu (${totalDocsCount})`, icon: FileText },
             { id: 'attendance', label: `Điểm danh${canManage ? ` (${attendanceList.length})` : ''}`, icon: UserCheck },
             ...(canManage ? [{ id: 'control', label: 'Chia sẻ & Đóng họp', icon: Shield }] : []),
           ].map((t) => {
@@ -494,48 +529,63 @@ export default function MeetingRoomPage() {
       {/* TAB 1: TÀI LIỆU HỌP */}
       {tab === 'docs' && (
         <div className="space-y-4">
-          {meeting.delegateDocUrl && (
-            <div className="card flex flex-wrap items-center justify-between gap-3 border-gov-200 bg-gov-50/70 p-4">
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-gov-900">
-                  <FileText className="h-4 w-4 text-gov-700" />
-                  Tài liệu cuộc họp dành cho Đại biểu nội bộ (Xem trực tiếp)
-                </div>
-                <div className="truncate font-mono text-[11px] text-gov-700">{meeting.delegateDocUrl}</div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <a
-                  href={meeting.delegateDocUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn-primary py-2 text-xs"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" /> Mở xem tài liệu
-                </a>
-                {canManage && meeting.guestDocUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setTab('control')}
-                    className="btn-secondary py-2 text-xs"
-                  >
-                    <QrCode className="h-3.5 w-3.5 text-emerald-700" /> QR Khách mời
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="space-y-2.5 lg:col-span-4">
               {canManage && !isClosed && (
-                <button onClick={() => setUploadOpen(true)} className="btn-primary w-full py-2.5 text-xs">
-                  <Plus className="h-4 w-4" /> Tải tài liệu mới
-                </button>
+                <div className="flex gap-2">
+                  <button onClick={() => setUploadOpen(true)} className="btn-primary flex-1 py-2.5 text-xs">
+                    <Plus className="h-4 w-4" /> Tải tệp Drive
+                  </button>
+                  {meeting.guestDocUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('control')}
+                      className="btn-secondary shrink-0 py-2.5 px-3 text-xs"
+                      title="Xem Mã QR tài liệu Khách mời"
+                    >
+                      <QrCode className="h-4 w-4 text-emerald-700" /> QR Khách mời
+                    </button>
+                  )}
+                </div>
               )}
 
-              {documents.length === 0 && !meeting.delegateDocUrl && (
+              {totalDocsCount === 0 && (
                 <div className="card p-6 text-center text-xs text-slate-400">Chưa có tài liệu nào.</div>
               )}
+
+              {/* Danh sách tài liệu Đại biểu gắn bằng Link (nhiều tài liệu, xem trực tiếp) */}
+              {delegateLinkItems.map((item, idx) => {
+                const active = selectedDoc?.id === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedDoc(item)}
+                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border p-3.5 transition ${
+                      active ? 'border-gov-600 bg-gov-50 shadow-sm' : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gov-100 text-xs font-extrabold text-gov-800">
+                        {idx + 1}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-slate-900">{item.title}</div>
+                        <div className="mt-0.5 text-[11px] font-medium text-gov-700">Xem trực tiếp (Đại biểu)</div>
+                      </div>
+                    </div>
+                    <a
+                      href={item.externalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-gov-100 hover:text-gov-700"
+                      title="Mở tab mới"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                    </a>
+                  </div>
+                );
+              })}
 
             {documents.map((d) => {
               const active = selectedDoc?.id === d.id;
@@ -763,36 +813,40 @@ export default function MeetingRoomPage() {
                   Gửi link này cho <strong>Đại biểu nội bộ (đã có tài khoản)</strong>. Khi bấm vào sẽ mở thẳng phòng họp để xem trực tiếp toàn bộ tài liệu (kể cả tài liệu nội bộ) và điểm danh 1 chạm.
                 </p>
 
-                {meeting.delegateDocUrl && (
-                  <div className="space-y-1.5 rounded-xl border border-gov-200 bg-gov-50/60 p-3">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-gov-900">
-                      <span>Link tài liệu Đại biểu (Xem trực tiếp)</span>
-                      <a
-                        href={meeting.delegateDocUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-gov-700 hover:underline"
-                      >
-                        Mở xem <ExternalLink className="h-3 w-3" />
-                      </a>
+                {delegateLinkItems.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-gov-200 bg-gov-50/60 p-3">
+                    <div className="text-[11px] font-bold text-gov-900">
+                      Danh sách tài liệu Đại biểu ({delegateLinkItems.length} tài liệu — Xem trực tiếp):
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-gov-200 bg-white px-2.5 py-2 text-xs">
-                      <span className="truncate font-mono text-gov-800">{meeting.delegateDocUrl}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyText('delegate_doc', meeting.delegateDocUrl)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-gov-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-gov-800"
-                      >
-                        {copiedKey === 'delegate_doc' ? (
-                          <>
-                            <Check className="h-3 w-3" /> Đã copy
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" /> Copy
-                          </>
-                        )}
-                      </button>
+                    <div className="space-y-1.5">
+                      {delegateLinkItems.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-gov-200 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="truncate font-semibold text-slate-800">
+                            {idx + 1}. {item.title}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <a
+                              href={item.externalUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-semibold text-gov-800 hover:bg-gov-100"
+                            >
+                              Mở xem
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(item.id, item.externalUrl)}
+                              className="inline-flex items-center gap-1 rounded-md bg-gov-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-gov-800"
+                            >
+                              {copiedKey === item.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                              {copiedKey === item.id ? 'Đã copy' : 'Copy'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}

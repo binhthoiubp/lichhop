@@ -78,6 +78,7 @@ export default async function handler(req, res) {
       locationType = 'internal_room',
       locationAddress = '',
       onlineInfo = null,
+      delegateDocLinks = [],
       delegateDocUrl = '',
       guestDocUrl = '',
       chairStaffId = null,
@@ -262,7 +263,23 @@ export default async function handler(req, res) {
         locationType: meetingFormat === 'online' ? 'online' : locationType,
         locationAddress: meetingFormat === 'online' ? '' : locationAddress,
         onlineInfo: meetingFormat === 'in_person' ? null : onlineInfo,
-        delegateDocUrl: recordType === 'meeting' ? String(delegateDocUrl || '').trim() : '',
+        delegateDocLinks:
+          recordType === 'meeting' && Array.isArray(delegateDocLinks)
+            ? delegateDocLinks
+                .map((d, idx) => ({
+                  title: String(d?.title || '').trim() || `Tài liệu ${idx + 1}`,
+                  url: String(d?.url || '').trim(),
+                }))
+                .filter((d) => d.url)
+            : [],
+        delegateDocUrl:
+          recordType === 'meeting'
+            ? String(
+                (Array.isArray(delegateDocLinks) && delegateDocLinks.find((d) => String(d?.url || '').trim())?.url) ||
+                  delegateDocUrl ||
+                  ''
+              ).trim()
+            : '',
         guestDocUrl: recordType === 'meeting' ? String(guestDocUrl || '').trim() : '',
         chairStaffId,
         chairName,

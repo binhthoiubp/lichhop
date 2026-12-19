@@ -1362,7 +1362,7 @@ const server = http.createServer(async (req, res) => {
       else if (nowMs < startMs - 30 * 60000) st = 'too_early';
       else if (nowMs > startMs + 20 * 60000) st = 'too_late';
 
-      const { delegateDocUrl: _hiddenInternal, ...safeMeeting } = m;
+      const { delegateDocUrl: _hiddenInternal, delegateDocLinks: _hiddenLinks, ...safeMeeting } = m;
       return sendJson(res, 200, {
         orgName: getDoc('system_settings/default')?.orgName || 'UBND PHƯỜNG BÌNH THỚI',
         meeting: { id: meetingId, ...safeMeeting, guestDocUrl: m.guestDocUrl || '', attendanceWindowStatus: st },

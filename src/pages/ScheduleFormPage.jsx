@@ -67,7 +67,7 @@ export default function ScheduleFormPage() {
     onlineUrl: '',
     onlineMeetingId: '',
     onlinePasscode: '',
-    delegateDocUrl: '',
+    delegateDocLinks: [{ title: '', url: '' }],
     guestDocUrl: '',
     chairStaffId: '',
     attendeeStaffIds: [],
@@ -123,7 +123,12 @@ export default function ScheduleFormPage() {
               onlineUrl: m.onlineInfo?.meetingUrl || '',
               onlineMeetingId: m.onlineInfo?.meetingId || '',
               onlinePasscode: m.onlineInfo?.passcode || '',
-              delegateDocUrl: m.delegateDocUrl || '',
+              delegateDocLinks:
+                Array.isArray(m.delegateDocLinks) && m.delegateDocLinks.length > 0
+                  ? m.delegateDocLinks.map((d) => ({ title: d.title || '', url: d.url || '' }))
+                  : m.delegateDocUrl
+                  ? [{ title: 'Tài liệu cuộc họp', url: m.delegateDocUrl }]
+                  : [{ title: '', url: '' }],
               guestDocUrl: m.guestDocUrl || '',
               chairStaffId: m.chairStaffId || '',
               attendeeStaffIds: m.attendeeStaffIds || [],
@@ -169,6 +174,21 @@ export default function ScheduleFormPage() {
 
   const removeSubItem = (idx) =>
     setForm((f) => ({ ...f, subItems: f.subItems.filter((_, i) => i !== idx) }));
+
+  const addDelegateDoc = () =>
+    setForm((f) => ({ ...f, delegateDocLinks: [...f.delegateDocLinks, { title: '', url: '' }] }));
+
+  const updateDelegateDoc = (idx, field, val) =>
+    setForm((f) => ({
+      ...f,
+      delegateDocLinks: f.delegateDocLinks.map((item, i) => (i === idx ? { ...item, [field]: val } : item)),
+    }));
+
+  const removeDelegateDoc = (idx) =>
+    setForm((f) => {
+      const next = f.delegateDocLinks.filter((_, i) => i !== idx);
+      return { ...f, delegateDocLinks: next.length > 0 ? next : [{ title: '', url: '' }] };
+    });
 
   const toggleMulti = (field, itemId) => {
     setForm((f) => {
@@ -294,7 +314,19 @@ export default function ScheduleFormPage() {
                 passcode: form.onlinePasscode.trim(),
               }
             : null,
-        delegateDocUrl: form.recordType === 'meeting' ? form.delegateDocUrl.trim() : '',
+        delegateDocLinks:
+          form.recordType === 'meeting'
+            ? form.delegateDocLinks
+                .map((d, idx) => ({
+                  title: String(d.title || '').trim() || `Tài liệu ${idx + 1}`,
+                  url: String(d.url || '').trim(),
+                }))
+                .filter((d) => d.url)
+            : [],
+        delegateDocUrl:
+          form.recordType === 'meeting'
+            ? String(form.delegateDocLinks.find((d) => String(d.url || '').trim())?.url || '').trim()
+            : '',
         guestDocUrl: form.recordType === 'meeting' ? form.guestDocUrl.trim() : '',
         chairStaffId: chair?.id || null,
         chairName: chair?.fullName || '',
@@ -588,36 +620,65 @@ export default function ScheduleFormPage() {
               )}
             </div>
 
-            {/* Link tài liệu cuộc họp (Đại biểu xem trực tiếp & Khách mời tự tạo Mã QR) */}
-            <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-              <div className="text-xs font-bold text-slate-700">
-                Link tài liệu cuộc họp (tùy chọn — để trống nếu chưa có)
+            {/* Link tài liệu cuộc họp: Nhiều tài liệu cho Đại biểu xem trực tiếp + 1 link duy nhất cho Khách mời (tạo Mã QR) */}
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+              {/* Phần A: Nhiều tài liệu dành cho Đại biểu nội bộ */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-gov-900">
+                      Tài liệu dành cho Đại biểu nội bộ (Nhiều tài liệu — Xem trực tiếp)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Có thể thêm nhiều tài liệu (Báo cáo, Tờ trình, Phụ lục...). Để trống nếu chưa có.
+                    </div>
+                  </div>
+                  <button type="button" onClick={addDelegateDoc} className="btn-secondary py-1 px-2.5 text-xs">
+                    <Plus className="h-3.5 w-3.5" /> Thêm tài liệu
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {form.delegateDocLinks.map((docLink, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2">
+                      <input
+                        className="input-field col-span-12 bg-white sm:col-span-4"
+                        placeholder={`Tên tài liệu ${idx + 1} (VD: Báo cáo KTXH...)`}
+                        value={docLink.title}
+                        onChange={(e) => updateDelegateDoc(idx, 'title', e.target.value)}
+                      />
+                      <input
+                        type="url"
+                        className="input-field col-span-10 bg-white sm:col-span-7"
+                        placeholder="Link tài liệu (https://drive.google.com/...)"
+                        value={docLink.url}
+                        onChange={(e) => updateDelegateDoc(idx, 'url', e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeDelegateDoc(idx)}
+                        className="col-span-2 sm:col-span-1 flex items-center justify-center rounded-xl text-red-600 hover:bg-red-50"
+                        title="Xóa dòng tài liệu"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-gov-800">
-                    Link tài liệu Đại biểu nội bộ (Xem trực tiếp)
-                  </label>
-                  <input
-                    type="url"
-                    className="input-field bg-white"
-                    placeholder="https://drive.google.com/... (Đại biểu bấm mở xem thẳng)"
-                    value={form.delegateDocUrl}
-                    onChange={(e) => setForm({ ...form, delegateDocUrl: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-emerald-800">
-                    Link tài liệu Khách mời ngoài (Tự tạo Mã QR)
-                  </label>
-                  <input
-                    type="url"
-                    className="input-field bg-white"
-                    placeholder="https://drive.google.com/... (Tự sinh Mã QR cho khách mời)"
-                    value={form.guestDocUrl}
-                    onChange={(e) => setForm({ ...form, guestDocUrl: e.target.value })}
-                  />
-                </div>
+
+              {/* Phần B: 1 Link duy nhất chứa toàn bộ tài liệu cho Khách mời */}
+              <div className="border-t border-slate-200 pt-3">
+                <label className="mb-1 block text-xs font-bold text-emerald-900">
+                  Link duy nhất dành cho Khách mời ngoài (Chứa tất cả dữ liệu → Tự tạo Mã QR)
+                </label>
+                <input
+                  type="url"
+                  className="input-field bg-white"
+                  placeholder="https://drive.google.com/drive/folders/... (1 link duy nhất, hệ thống tự sinh Mã QR cho khách mời)"
+                  value={form.guestDocUrl}
+                  onChange={(e) => setForm({ ...form, guestDocUrl: e.target.value })}
+                />
               </div>
             </div>
 

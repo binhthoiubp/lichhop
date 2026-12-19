@@ -1,10 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lock, Globe, FileText, Loader2, AlertTriangle, ZoomIn, ZoomOut } from 'lucide-react';
+import { Lock, Globe, FileText, Loader2, AlertTriangle, ZoomIn, ZoomOut, ExternalLink } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { apiFetchBlob } from '../services/apiClient';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+function toEmbeddableUrl(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  if (!url) return null;
+  const driveFile = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (driveFile) return `https://drive.google.com/file/d/${driveFile[1]}/preview`;
+  const driveOpen = url.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+  if (driveOpen) return `https://drive.google.com/file/d/${driveOpen[1]}/preview`;
+  const driveFolder = url.match(/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]+)/);
+  if (driveFolder) return `https://drive.google.com/embeddedfolderview?id=${driveFolder[1]}#list`;
+  const gDoc = url.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/);
+  if (gDoc) return `https://docs.google.com/document/d/${gDoc[1]}/preview`;
+  const gSheet = url.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (gSheet) return `https://docs.google.com/spreadsheets/d/${gSheet[1]}/preview`;
+  const gSlide = url.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  if (gSlide) return `https://docs.google.com/presentation/d/${gSlide[1]}/embed`;
+  return null;
+}
 
 /**
  * Trình xem Tài liệu Bảo vệ kép (tương thích PC, Tablet, Mobile):
@@ -21,7 +39,9 @@ export default function DocumentViewer({ meetingId, document: docItem }) {
   const [scale, setScale] = useState(1.15);
   const canvasListRef = useRef(null);
 
-  const isInternal = docItem?.securityLevel === 'internal_only';
+  const isExternalLink = docItem?.sourceKind === 'external_link';
+  const embedExternalUrl = isExternalLink ? toEmbeddableUrl(docItem?.externalUrl) : null;
+  const isInternal = !isExternalLink && docItem?.securityLevel === 'internal_only';
   const isPdf = (docItem?.mimeType || '').includes('pdf') || (docItem?.fileName || '').toLowerCase().endsWith('.pdf');
   const isImage = (docItem?.mimeType || '').startsWith('image/');
 
@@ -108,7 +128,11 @@ export default function DocumentViewer({ meetingId, document: docItem }) {
     <div className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
-          {isInternal ? (
+          {isExternalLink ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-gov-100 px-2.5 py-0.5 text-xs font-semibold text-gov-800">
+              <FileText className="h-3.5 w-3.5" /> Tài liệu Đại biểu
+            </span>
+          ) : isInternal ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
               <Lock className="h-3.5 w-3.5" /> Tài liệu nội bộ
             </span>
@@ -119,6 +143,17 @@ export default function DocumentViewer({ meetingId, document: docItem }) {
           )}
           <span className="truncate text-sm font-semibold text-slate-800">{docItem.title}</span>
         </div>
+
+        {isExternalLink && docItem.externalUrl && (
+          <a
+            href={docItem.externalUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gov-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-gov-800"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Mở tab mới
+          </a>
+        )}
 
         {isInternal && isPdf && numPages > 0 && (
           <div className="flex items-center gap-1.5 text-xs">
@@ -144,7 +179,34 @@ export default function DocumentViewer({ meetingId, document: docItem }) {
       </div>
 
       {/* Nội dung hiển thị */}
-      {isInternal ? (
+      {isExternalLink ? (
+        embedExternalUrl ? (
+          <div className="relative h-[620px] w-full bg-slate-50">
+            <iframe
+              title={docItem.title}
+              src={embedExternalUrl}
+              className="h-full w-full border-0"
+              allow="autoplay"
+            />
+          </div>
+        ) : (
+          <div className="flex h-[420px] flex-col items-center justify-center bg-slate-50 p-6 text-center space-y-3">
+            <FileText className="h-12 w-12 text-gov-600" />
+            <div className="max-w-md space-y-1">
+              <p className="text-sm font-bold text-slate-900">{docItem.title}</p>
+              <p className="break-all font-mono text-xs text-slate-500">{docItem.externalUrl}</p>
+            </div>
+            <a
+              href={docItem.externalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="btn-primary text-xs"
+            >
+              <ExternalLink className="h-4 w-4" /> Mở xem tài liệu trực tiếp
+            </a>
+          </div>
+        )
+      ) : isInternal ? (
         <div className="min-h-[540px] max-h-[75vh] overflow-auto bg-slate-100 p-4">
           {loading && (
             <div className="flex h-80 items-center justify-center gap-2 text-sm text-slate-600">
