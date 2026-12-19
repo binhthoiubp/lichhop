@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SettingsProvider } from './contexts/SettingsContext';
@@ -17,8 +17,11 @@ import AdminUsersPage from './pages/AdminUsersPage';
 import SettingsPage from './pages/SettingsPage';
 import AuditLogsPage from './pages/AuditLogsPage';
 
+const RETURN_TO_KEY = 'lichhop_return_to';
+
 function ProtectedRoute({ children, allowedRoles = null }) {
   const { authStatus, role } = useAuth();
+  const location = useLocation();
 
   if (authStatus === 'loading') {
     return (
@@ -29,7 +32,15 @@ function ProtectedRoute({ children, allowedRoles = null }) {
   }
 
   if (authStatus !== 'authenticated') {
-    return <Navigate to="/login" replace />;
+    const targetPath = `${location.pathname}${location.search || ''}`;
+    if (targetPath && targetPath !== '/' && targetPath !== '/login') {
+      try {
+        sessionStorage.setItem(RETURN_TO_KEY, targetPath);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return <Navigate to="/login" state={{ from: targetPath }} replace />;
   }
 
   if (Array.isArray(allowedRoles) && !allowedRoles.includes(role)) {
@@ -41,8 +52,23 @@ function ProtectedRoute({ children, allowedRoles = null }) {
 
 function LoginGate() {
   const { authStatus } = useAuth();
+  const location = useLocation();
   if (authStatus === 'authenticated') {
-    return <Navigate to="/" replace />;
+    let dest = location.state?.from || '';
+    if (!dest) {
+      try {
+        dest = sessionStorage.getItem(RETURN_TO_KEY) || '';
+      } catch {
+        dest = '';
+      }
+    }
+    try {
+      sessionStorage.removeItem(RETURN_TO_KEY);
+    } catch {
+      // ignore
+    }
+    const safeDest = dest && dest.startsWith('/') && !dest.startsWith('/login') ? dest : '/';
+    return <Navigate to={safeDest} replace />;
   }
   return <LoginPage />;
 }

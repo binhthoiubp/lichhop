@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useCallback, Suspense, lazy } from 'react';
+import React, { useEffect, useRef, useState, useCallback, Suspense, lazy } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   FileText,
   UserCheck,
@@ -18,6 +19,9 @@ import {
   Globe,
   Video,
   Copy,
+  Check,
+  Download,
+  ExternalLink,
   Calendar,
   MapPin,
   User,
@@ -43,6 +47,8 @@ export default function MeetingRoomPage() {
 
   const [tab, setTab] = useState('docs');
   const [meeting, setMeeting] = useState(null);
+  const [copiedKey, setCopiedKey] = useState('');
+  const guestQrWrapRef = useRef(null);
   const [meetingPin, setMeetingPin] = useState('');
   const [documents, setDocuments] = useState([]);
   const [selectedDoc, setSelectedDoc] = useState(null);
@@ -317,7 +323,79 @@ export default function MeetingRoomPage() {
 
   const isClosed = meeting.paperless?.status === 'closed';
   const isAttLocked = Boolean(meeting.paperless?.attendanceLocked);
-  const portalUrl = `${import.meta.env.VITE_APP_BASE_URL || window.location.origin}/portal/${meeting.id}`;
+  const appOrigin = import.meta.env.VITE_APP_BASE_URL || window.location.origin;
+  const delegateUrl = `${appOrigin}/meetings/${meeting.id}`;
+  const portalUrl = `${appOrigin}/portal/${meeting.id}`;
+
+  const handleCopyText = async (key, text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(''), 2000);
+    } catch {
+      setError('Trình duyệt chặn tự động sao chép, vui lòng bôi đen để copy.');
+    }
+  };
+
+  const handleDownloadGuestQrPng = () => {
+    const svgEl = guestQrWrapRef.current?.querySelector('svg');
+    if (!svgEl) return;
+    const svgData = new XMLSerializer().serializeToString(svgEl);
+    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 520;
+      canvas.height = 640;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Tiêu đề phía trên
+      ctx.fillStyle = '#1e3a8a';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('MÃ QR KHÁCH MỜI — PHÒNG HỌP KHÔNG GIẤY', canvas.width / 2, 42);
+
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 14px sans-serif';
+      const titleTrim = (meeting.title || '').length > 52 ? `${meeting.title.slice(0, 50)}…` : meeting.title || '';
+      ctx.fillText(titleTrim, canvas.width / 2, 70);
+      ctx.fillText(`${formatDateVn(meeting.date)} • ${meeting.startTimeLabel}`, canvas.width / 2, 92);
+
+      // Ảnh mã QR ở giữa
+      ctx.drawImage(img, 90, 115, 340, 340);
+
+      // Khung Mã PIN phía dưới
+      ctx.fillStyle = '#eff6ff';
+      ctx.fillRect(110, 480, 300, 96);
+      ctx.strokeStyle = '#bfdbfe';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(110, 480, 300, 96);
+
+      ctx.fillStyle = '#1d4ed8';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText('MÃ PIN TRUY CẬP TÀI LIỆU & ĐIỂM DANH', canvas.width / 2, 508);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 40px monospace';
+      ctx.fillText(meetingPin || '------', canvas.width / 2, 556);
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '13px sans-serif';
+      ctx.fillText('Quét mã QR bằng Camera/Zalo rồi nhập Mã PIN', canvas.width / 2, 608);
+
+      URL.revokeObjectURL(url);
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `QR_KhachMoi_${formatDateVn(meeting.date).replace(/\//g, '-')}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    };
+    img.src = url;
+  };
 
   return (
     <div className="space-y-4">
@@ -350,6 +428,16 @@ export default function MeetingRoomPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {meeting.meetingFormat === 'online' && meeting.onlineInfo?.meetingUrl && !isClosed && (
+              <a
+                href={meeting.onlineInfo.meetingUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700"
+              >
+                <Video className="h-4 w-4" /> Tham gia {meeting.onlineInfo.platform || 'Trực tuyến'}
+              </a>
+            )}
             {isOffice && meeting.sourceType === 'ubnd_weekly' && (
               <button onClick={() => setInviteOpen(true)} className="btn-secondary py-2 text-xs">
                 <Mail className="h-4 w-4" /> Giấy mời
@@ -368,7 +456,7 @@ export default function MeetingRoomPage() {
           {[
             { id: 'docs', label: `Tài liệu (${documents.length})`, icon: FileText },
             { id: 'attendance', label: `Điểm danh${canManage ? ` (${attendanceList.length})` : ''}`, icon: UserCheck },
-            ...(canManage ? [{ id: 'control', label: 'PIN & Đóng họp', icon: Shield }] : []),
+            ...(canManage ? [{ id: 'control', label: 'Chia sẻ & Đóng họp', icon: Shield }] : []),
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -608,32 +696,119 @@ export default function MeetingRoomPage() {
         </div>
       )}
 
-      {/* TAB 3: PIN & ĐÓNG HỌP */}
+      {/* TAB 3: CHIA SẺ (LINK ĐẠI BIỂU VS MÃ QR KHÁCH MỜI) & ĐÓNG HỌP */}
       {tab === 'control' && canManage && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="card p-5 space-y-3">
-            <div className="text-sm font-bold text-slate-900">Cổng Khách mời ngoài</div>
-            <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs border border-slate-200">
-              <span className="truncate font-mono text-gov-800">{portalUrl}</span>
-              <button onClick={() => navigator.clipboard.writeText(portalUrl)} className="ml-2 shrink-0 font-bold text-gov-700">
-                <Copy className="h-4 w-4" />
-              </button>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {/* KHỐI 1: LINK DÀNH CHO ĐẠI BIỂU NỘI BỘ (XEM TRỰC TIẾP) */}
+            <div className="card flex flex-col justify-between p-5 space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                    <Users className="h-4 w-4 text-gov-700" />
+                    Link dành cho Đại biểu nội bộ
+                  </div>
+                  <span className="rounded-full bg-gov-50 px-2.5 py-0.5 text-[11px] font-bold text-gov-800">
+                    Xem trực tiếp
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Gửi link này cho <strong>Đại biểu nội bộ (đã có tài khoản)</strong>. Khi bấm vào sẽ mở thẳng phòng họp để xem toàn bộ tài liệu (kể cả tài liệu nội bộ) và điểm danh 1 chạm.
+                </p>
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                  <span className="truncate font-mono text-gov-800">{delegateUrl}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyText('delegate', delegateUrl)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-gov-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-gov-800"
+                  >
+                    {copiedKey === 'delegate' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Đã sao chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" /> Sao chép
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {meeting.meetingFormat === 'online' && meeting.onlineInfo?.meetingUrl && (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 font-bold text-blue-900">
+                        <Video className="h-3.5 w-3.5" /> Link phòng họp trực tuyến ({meeting.onlineInfo.platform || 'Online'})
+                      </span>
+                      <a
+                        href={meeting.onlineInfo.meetingUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
+                      >
+                        Mở <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-blue-800">{meeting.onlineInfo.meetingUrl}</div>
+                    {(meeting.onlineInfo.meetingId || meeting.onlineInfo.passcode) && (
+                      <div className="text-[11px] text-blue-900">
+                        {meeting.onlineInfo.meetingId && <span className="mr-3">ID: <strong>{meeting.onlineInfo.meetingId}</strong></span>}
+                        {meeting.onlineInfo.passcode && <span>Mật khẩu: <strong>{meeting.onlineInfo.passcode}</strong></span>}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="rounded-xl bg-gov-50 p-3 text-center">
-              <div className="text-[11px] font-semibold text-gov-700">MÃ PIN</div>
-              <div className="font-mono text-3xl font-extrabold tracking-[0.25em] text-gov-900">{meetingPin || '••••••'}</div>
+
+            {/* KHỐI 2: MÃ QR DÀNH CHO KHÁCH MỜI NGOÀI (CHỈ HIỆN MÃ QR + PIN) */}
+            <div className="card p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900">
+                  <QrCode className="h-4 w-4 text-emerald-700" />
+                  Mã QR dành cho Khách mời ngoài
+                </div>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  Chỉ quét QR
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500">
+                Khách mời ngoài (không cần tài khoản) chỉ cần <strong>quét Mã QR</strong> bên dưới và nhập <strong>Mã PIN</strong> để xem Tài liệu thường và điểm danh bằng Số điện thoại.
+              </p>
+
+              <div className="flex flex-col items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:justify-around">
+                <div ref={guestQrWrapRef} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
+                  <QRCodeSVG value={portalUrl} size={156} level="M" includeMargin={false} />
+                </div>
+                <div className="flex flex-col items-center gap-2.5 text-center">
+                  <div className="w-full rounded-xl bg-gov-50 px-5 py-3">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-gov-700">Mã PIN khách mời</div>
+                    <div className="mt-0.5 font-mono text-3xl font-extrabold tracking-[0.22em] text-gov-900">
+                      {meetingPin || '••••••'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadGuestQrPng}
+                    className="btn-secondary w-full py-2 text-xs"
+                  >
+                    <Download className="h-4 w-4 text-gov-700" /> Tải ảnh QR (.png)
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="card flex flex-col justify-between border-red-200 p-5 space-y-4">
+          {/* KHỐI 3: ĐÓNG CUỘC HỌP & THU HỒI GOOGLE DRIVE */}
+          <div className="card flex flex-col justify-between gap-4 border-red-200 p-5 sm:flex-row sm:items-center">
             <div className="space-y-1">
-              <div className="text-sm font-bold text-red-700">Đóng cuộc họp &amp; Thu hồi Drive</div>
+              <div className="text-sm font-bold text-red-700">Đóng cuộc họp &amp; Thu hồi Google Drive</div>
               <p className="text-xs text-slate-500">
-                Tự động thu hồi toàn bộ link chia sẻ Tài liệu thường trên Google Drive và khóa cổng PIN.
+                Tự động thu hồi toàn bộ link chia sẻ Tài liệu thường trên Google Drive và khóa cổng QR/PIN khách mời.
               </p>
             </div>
             {isLeaderOrAdmin ? (
-              <button disabled={isClosed} onClick={handleCloseMeeting} className="btn-danger w-full text-xs">
+              <button disabled={isClosed} onClick={handleCloseMeeting} className="btn-danger shrink-0 text-xs">
                 <Lock className="h-4 w-4" /> {isClosed ? 'Đã đóng & thu hồi Drive' : 'Đóng cuộc họp ngay'}
               </button>
             ) : (

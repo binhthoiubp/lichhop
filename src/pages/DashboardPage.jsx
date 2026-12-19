@@ -16,6 +16,7 @@ import {
 import { db } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { formatDateVn, getIsoWeekKey, getTodayIsoVn } from '../utils/dateUtils';
+import { hasPaperlessMeetingRoom } from '../utils/meetingHelpers';
 
 export default function DashboardPage() {
   const { profile, isLeaderOrAdmin, isOffice } = useAuth();
@@ -57,7 +58,7 @@ export default function DashboardPage() {
         setUnclosedMeetings(
           allWeek.filter(
             (m) =>
-              m.recordType === 'meeting' &&
+              hasPaperlessMeetingRoom(m) &&
               m.paperless?.status !== 'closed' &&
               m.endTime?.toMillis &&
               m.endTime.toMillis() < nowMs
@@ -220,7 +221,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
                 </div>
-                {m.recordType === 'meeting' && (
+                {hasPaperlessMeetingRoom(m) && (
                   <Link to={`/meetings/${m.id}`} className="btn-primary shrink-0 py-2 text-xs">
                     <FolderOpen className="h-4 w-4" /> Vào họp
                   </Link>

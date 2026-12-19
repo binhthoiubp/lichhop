@@ -32,6 +32,7 @@ import {
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
 import { sortStaffList } from '../utils/staffSort';
+import { hasPaperlessMeetingRoom } from '../utils/meetingHelpers';
 import { exportWeeklyScheduleDocx } from '../services/docxExporter';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -457,7 +458,7 @@ export default function WeeklySchedulePage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            {m.recordType === 'meeting' && (
+                            {hasPaperlessMeetingRoom(m) && (
                               <Link to={`/meetings/${m.id}`} className="btn-primary py-1.5 px-3 text-xs">
                                 <FolderOpen className="h-3.5 w-3.5" /> Vào họp
                               </Link>
@@ -542,7 +543,7 @@ export default function WeeklySchedulePage() {
                     <td className="px-3 py-3 text-slate-600">{m.attendeesText || '—'}</td>
                     <td className="px-3 py-3">{m.locationName || '—'}</td>
                     <td className="px-3 py-3 text-right space-x-1">
-                      {m.recordType === 'meeting' && (
+                      {hasPaperlessMeetingRoom(m) && (
                         <Link to={`/meetings/${m.id}`} className="font-bold text-gov-700 hover:underline">
                           Vào họp
                         </Link>
