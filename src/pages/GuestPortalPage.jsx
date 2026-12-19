@@ -222,17 +222,19 @@ export default function GuestPortalPage() {
             >
               <FileText className="h-4 w-4" /> Tài liệu ({portalData.documents.length})
             </button>
-            <button
-              onClick={() => setTab('attendance')}
-              className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition ${
-                tab === 'attendance'
-                  ? 'bg-gov-700 text-white shadow-sm'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <UserCheck className="h-4 w-4" /> Điểm danh
-              {localChecked && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
-            </button>
+            {m.enableAttendance !== false && (
+              <button
+                onClick={() => setTab('attendance')}
+                className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition ${
+                  tab === 'attendance'
+                    ? 'bg-gov-700 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                <UserCheck className="h-4 w-4" /> Điểm danh
+                {localChecked && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+              </button>
+            )}
           </div>
         </div>
       </header>

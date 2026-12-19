@@ -32,6 +32,9 @@ const ACTION_LABELS = {
   DOCX_WEEKLY_EXPORTED: 'Xuất Word Lịch tuần',
   DOCX_INVITATION_EXPORTED: 'Xuất Giấy mời Kiểu A',
   ATTENDANCE_EXPORTED: 'Xuất sổ điểm danh',
+  VOTE_CREATED: 'Tạo nội dung biểu quyết',
+  VOTE_STATUS_CHANGED: 'Mở/Chốt kết quả biểu quyết',
+  VOTE_DELETED: 'Xóa nội dung biểu quyết',
 };
 
 export default function AuditLogsPage() {

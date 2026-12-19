@@ -167,6 +167,19 @@ service cloud.firestore {
       match /attendance_locks/{lockKey} {
         allow read, write: if false;
       }
+
+      match /votes/{voteId} {
+        allow read: if isInternal();
+        allow write: if false;
+
+        match /ballots/{ballotId} {
+          allow read: if isInternal() && (
+            ballotId == ('uid_' + request.auth.uid)
+            || get(/databases/$(database)/documents/meetings/$(meetingId)/votes/$(voteId)).data.isSecret == false
+          );
+          allow write: if false;
+        }
+      }
     }
 
     match /meeting_secrets/{meetingId} {

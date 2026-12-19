@@ -21,6 +21,7 @@ import driveFinalizeUpload from './_handlers/drive/finalize-upload.js';
 import driveViewInternal from './_handlers/drive/view-internal.js';
 
 import meetingsClose from './_handlers/meetings/close.js';
+import meetingsVotes from './_handlers/meetings/votes.js';
 import portalVerifyPin from './_handlers/portal/verify-pin.js';
 
 import attendanceQrToken from './_handlers/attendance/qr-token.js';
@@ -44,6 +45,7 @@ const ROUTES = {
   '/api/drive/finalize-upload': driveFinalizeUpload,
   '/api/drive/view-internal': driveViewInternal,
   '/api/meetings/close': meetingsClose,
+  '/api/meetings/votes': meetingsVotes,
   '/api/portal/verify-pin': portalVerifyPin,
   '/api/attendance/qr-token': attendanceQrToken,
   '/api/attendance/check-in': attendanceCheckIn,

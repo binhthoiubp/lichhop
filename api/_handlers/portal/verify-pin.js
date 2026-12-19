@@ -95,6 +95,7 @@ export default async function handler(req, res) {
         chairFullTitle: m.chairFullTitle,
         onlineInfo: m.onlineInfo || null,
         guestDocUrl: m.guestDocUrl || '',
+        enableAttendance: typeof m.enableAttendance === 'boolean' ? m.enableAttendance : true,
         attendanceLocked: Boolean(m.paperless?.attendanceLocked),
         attendanceWindowStatus,
         serverTimeMs: nowMs,

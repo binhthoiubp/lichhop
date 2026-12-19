@@ -1,13 +1,25 @@
 /**
- * Xác định một bản ghi lịch tuần có tổ chức Phòng họp không giấy (hiện nút "Vào họp") hay không.
- * Quy tắc tự động 100% theo địa điểm:
- *  - Chỉ hiện nút "Vào họp" khi là bản ghi cuộc họp (recordType === 'meeting') VÀ:
- *      + Họp trực tuyến (meetingFormat === 'online'), HOẶC
- *      + Họp trực tiếp tại Phòng họp nội bộ (locationType === 'internal_room').
- *  - Địa điểm bên ngoài (external_location / tự nhập địa điểm ngoài), Lịch trực cuối tuần,
- *    Lịch sáng Thứ Bảy TTHC: luôn ẩn nút "Vào họp".
+ * Xác định một bản ghi lịch tuần có mở Phòng họp không giấy (hiện nút "Vào họp") hay không.
+ * - Với các lịch mới (có trường enableMeetingRoom): tuân theo đúng ô tick "Vào họp" do Văn phòng chọn.
+ * - Tương thích ngược với lịch cũ chưa có trường enableMeetingRoom: hiện với Phòng nội bộ hoặc Họp trực tuyến.
  */
 export function hasPaperlessMeetingRoom(meeting) {
   if (!meeting || meeting.recordType !== 'meeting') return false;
+  if (typeof meeting.enableMeetingRoom === 'boolean') {
+    return meeting.enableMeetingRoom;
+  }
   return meeting.meetingFormat === 'online' || meeting.locationType === 'internal_room';
+}
+
+export function isAttendanceEnabled(meeting) {
+  if (!meeting || meeting.recordType !== 'meeting') return false;
+  if (typeof meeting.enableAttendance === 'boolean') {
+    return meeting.enableAttendance;
+  }
+  return true;
+}
+
+export function isVotingEnabled(meeting) {
+  if (!meeting || meeting.recordType !== 'meeting') return false;
+  return Boolean(meeting.enableVoting);
 }

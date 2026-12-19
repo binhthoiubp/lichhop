@@ -69,6 +69,9 @@ export default function ScheduleFormPage() {
     onlinePasscode: '',
     delegateDocLinks: [{ title: '', url: '' }],
     guestDocUrl: '',
+    enableMeetingRoom: false,
+    enableAttendance: false,
+    enableVoting: false,
     chairStaffId: '',
     attendeeStaffIds: [],
     attendeeUnitIds: [],
@@ -130,6 +133,12 @@ export default function ScheduleFormPage() {
                   ? [{ title: 'Tài liệu cuộc họp', url: m.delegateDocUrl }]
                   : [{ title: '', url: '' }],
               guestDocUrl: m.guestDocUrl || '',
+              enableMeetingRoom:
+                typeof m.enableMeetingRoom === 'boolean'
+                  ? m.enableMeetingRoom
+                  : m.meetingFormat === 'online' || m.locationType === 'internal_room',
+              enableAttendance: typeof m.enableAttendance === 'boolean' ? m.enableAttendance : true,
+              enableVoting: Boolean(m.enableVoting),
               chairStaffId: m.chairStaffId || '',
               attendeeStaffIds: m.attendeeStaffIds || [],
               attendeeUnitIds: m.attendeeUnitIds || [],
@@ -328,6 +337,11 @@ export default function ScheduleFormPage() {
             ? String(form.delegateDocLinks.find((d) => String(d.url || '').trim())?.url || '').trim()
             : '',
         guestDocUrl: form.recordType === 'meeting' ? form.guestDocUrl.trim() : '',
+        enableMeetingRoom: form.recordType === 'meeting' ? Boolean(form.enableMeetingRoom) : false,
+        enableAttendance:
+          form.recordType === 'meeting' && form.enableMeetingRoom ? Boolean(form.enableAttendance) : false,
+        enableVoting:
+          form.recordType === 'meeting' && form.enableMeetingRoom ? Boolean(form.enableVoting) : false,
         chairStaffId: chair?.id || null,
         chairName: chair?.fullName || '',
         chairShortTitle: chair?.shortTitle || '',
@@ -680,6 +694,54 @@ export default function ScheduleFormPage() {
                   onChange={(e) => setForm({ ...form, guestDocUrl: e.target.value })}
                 />
               </div>
+            </div>
+
+            {/* Tùy chọn Phòng họp không giấy: Vào họp -> Điểm danh / Biểu quyết */}
+            <div className="space-y-3 rounded-2xl border border-gov-200 bg-gov-50/50 p-4">
+              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-extrabold text-gov-900">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 text-gov-700"
+                  checked={form.enableMeetingRoom}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setForm({
+                      ...form,
+                      enableMeetingRoom: checked,
+                      enableAttendance: checked ? form.enableAttendance : false,
+                      enableVoting: checked ? form.enableVoting : false,
+                    });
+                  }}
+                />
+                <span>Mở Phòng họp không giấy (Hiện nút &quot;Vào họp&quot; trên Lịch tuần)</span>
+              </label>
+
+              {form.enableMeetingRoom ? (
+                <div className="ml-6 flex flex-wrap items-center gap-5 border-t border-gov-200/70 pt-2.5 text-xs font-semibold text-slate-700">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-slate-300 text-gov-700"
+                      checked={form.enableAttendance}
+                      onChange={(e) => setForm({ ...form, enableAttendance: e.target.checked })}
+                    />
+                    <span>Bật Điểm danh (QR động 30s / Trực tuyến)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-slate-300 text-gov-700"
+                      checked={form.enableVoting}
+                      onChange={(e) => setForm({ ...form, enableVoting: e.target.checked })}
+                    />
+                    <span>Bật Biểu quyết trực tuyến (Đại biểu nội bộ)</span>
+                  </label>
+                </div>
+              ) : (
+                <div className="ml-6 text-[11px] text-slate-500">
+                  Chưa tích chọn: lịch này chỉ hiển thị trên Lịch công tác tuần và không hiện nút &quot;Vào họp&quot;.
+                </div>
+              )}
             </div>
 
             {/* Tiểu mục báo cáo con */}

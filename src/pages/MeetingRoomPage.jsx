@@ -28,6 +28,7 @@ import {
   Users,
   Plus,
   X,
+  Vote,
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { apiRequest } from '../services/apiClient';
@@ -36,9 +37,11 @@ import { exportAttendanceExcel } from '../services/excelExporter';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { formatDateVn, formatTimestampVn } from '../utils/dateUtils';
+import { isAttendanceEnabled, isVotingEnabled } from '../utils/meetingHelpers';
 const DocumentViewer = lazy(() => import('../components/DocumentViewer'));
 import QrScannerModal from '../components/QrScannerModal';
 import InvitationExportModal from '../components/InvitationExportModal';
+import VotingPanel from '../components/VotingPanel';
 
 export default function MeetingRoomPage() {
   const { id: meetingId } = useParams();
@@ -343,6 +346,8 @@ export default function MeetingRoomPage() {
 
   const isClosed = meeting.paperless?.status === 'closed';
   const isAttLocked = Boolean(meeting.paperless?.attendanceLocked);
+  const attendanceOn = isAttendanceEnabled(meeting);
+  const votingOn = isVotingEnabled(meeting);
   const appOrigin = import.meta.env.VITE_APP_BASE_URL || window.location.origin;
   const delegateUrl = `${appOrigin}/meetings/${meeting.id}`;
   const portalUrl = `${appOrigin}/portal/${meeting.id}`;
@@ -492,7 +497,7 @@ export default function MeetingRoomPage() {
                 <Mail className="h-4 w-4" /> Giấy mời
               </button>
             )}
-            {canManage && !isClosed && (
+            {canManage && !isClosed && attendanceOn && (
               <Link to={`/meetings/${meeting.id}/kiosk`} target="_blank" className="btn-primary py-2 text-xs">
                 <Monitor className="h-4 w-4" /> Chiếu QR 30s
               </Link>
@@ -500,11 +505,14 @@ export default function MeetingRoomPage() {
           </div>
         </div>
 
-        {/* 3 Tab chính lớn, dễ bấm */}
+        {/* Các Tab chính của Phòng họp (ẩn/hiện theo tùy chọn Điểm danh & Biểu quyết của cuộc họp) */}
         <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
           {[
             { id: 'docs', label: `Tài liệu (${totalDocsCount})`, icon: FileText },
-            { id: 'attendance', label: `Điểm danh${canManage ? ` (${attendanceList.length})` : ''}`, icon: UserCheck },
+            ...(attendanceOn
+              ? [{ id: 'attendance', label: `Điểm danh${canManage ? ` (${attendanceList.length})` : ''}`, icon: UserCheck }]
+              : []),
+            ...(votingOn ? [{ id: 'voting', label: 'Biểu quyết', icon: Vote }] : []),
             ...(canManage ? [{ id: 'control', label: 'Chia sẻ & Đóng họp', icon: Shield }] : []),
           ].map((t) => {
             const Icon = t.icon;
@@ -641,7 +649,7 @@ export default function MeetingRoomPage() {
       )}
 
       {/* TAB 2: ĐIỂM DANH */}
-      {tab === 'attendance' && (
+      {tab === 'attendance' && attendanceOn && (
         <div className="space-y-4">
           <div className="card p-5">
             {myAttendance ? (
@@ -791,6 +799,11 @@ export default function MeetingRoomPage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB BIỂU QUYẾT (CHỈ ĐẠI BIỂU NỘI BỘ) */}
+      {tab === 'voting' && votingOn && (
+        <VotingPanel meetingId={meeting.id} canManage={canManage} isClosed={isClosed} />
       )}
 
       {/* TAB 3: CHIA SẺ (LINK ĐẠI BIỂU VS MÃ QR KHÁCH MỜI) & ĐÓNG HỌP */}

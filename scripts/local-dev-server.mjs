@@ -1343,6 +1343,84 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { success: true, revokedCount: docs.length, failedFileIds: [] });
     }
 
+    if (pathname === '/api/meetings/votes' && req.method === 'POST') {
+      const ctx = parseBearerUser(req);
+      if (!ctx) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+      const { action = 'list', meetingId, voteId, title, description = '', options = [], isSecret = false, optionId, nextStatus = 'closed' } = await readJsonBody(req);
+      const m = getDoc(`meetings/${meetingId}`);
+      if (!m) return sendJson(res, 404, { error: 'Không tìm thấy cuộc họp.' });
+      if (!m.enableVoting) return sendJson(res, 403, { error: 'Cuộc họp chưa bật Biểu quyết.' });
+      const isMgr = canManage(ctx.user, m);
+
+      if (action === 'list') {
+        const list = listCollection(`meetings/${meetingId}/votes`).map(({ id, data }) => {
+          const myB = getDoc(`meetings/${meetingId}/votes/${id}/ballots/uid_${ctx.user.uid}`);
+          return {
+            id,
+            ...data,
+            createdAtMs: getMs(data.createdAt),
+            myVote: myB ? { optionId: myB.optionId, optionLabel: myB.optionLabel, votedAtMs: getMs(myB.votedAt) } : null,
+          };
+        });
+        return sendJson(res, 200, { votes: list });
+      }
+      if (action === 'create') {
+        if (!isMgr) return sendJson(res, 403, { error: 'Không có quyền tạo biểu quyết.' });
+        const cleanOpts = (options.length >= 2 ? options : ['Tán thành', 'Không tán thành', 'Không ý kiến'])
+          .map((o, idx) => ({ id: `opt_${idx}`, label: String(typeof o === 'string' ? o : o?.label || '').trim() }))
+          .filter((o) => o.label);
+        const counts = {};
+        cleanOpts.forEach((o) => (counts[o.id] = 0));
+        const vid = `vote_${Date.now()}`;
+        setDoc(`meetings/${meetingId}/votes/${vid}`, {
+          title: String(title || '').trim(),
+          description: String(description || '').trim(),
+          options: cleanOpts,
+          isSecret: Boolean(isSecret),
+          status: 'open',
+          counts,
+          totalBallots: 0,
+          createdBy: ctx.user.uid,
+          createdByName: ctx.user.fullName,
+          createdAt: tsObj(),
+        });
+        addAudit(ctx.user, 'VOTE_CREATED', 'meetings', meetingId, `Tạo biểu quyết: ${title}`);
+        return sendJson(res, 200, { success: true, voteId: vid });
+      }
+      if (action === 'cast') {
+        const v = getDoc(`meetings/${meetingId}/votes/${voteId}`);
+        if (!v || v.status !== 'open') return sendJson(res, 403, { error: 'Biểu quyết đã chốt hoặc không tồn tại.' });
+        const bKey = `meetings/${meetingId}/votes/${voteId}/ballots/uid_${ctx.user.uid}`;
+        if (getDoc(bKey)) return sendJson(res, 409, { error: 'Bạn đã bỏ phiếu cho nội dung này rồi.' });
+        const opt = (v.options || []).find((o) => o.id === optionId);
+        if (!opt) return sendJson(res, 400, { error: 'Phương án không hợp lệ.' });
+        setDoc(bKey, { userId: ctx.user.uid, fullName: ctx.user.fullName, title: ctx.user.shortTitle || '', unitName: ctx.user.unitName || '', optionId: opt.id, optionLabel: opt.label, votedAt: tsObj() });
+        const nextCounts = { ...(v.counts || {}), [opt.id]: (Number(v.counts?.[opt.id]) || 0) + 1 };
+        setDoc(`meetings/${meetingId}/votes/${voteId}`, { counts: nextCounts, totalBallots: (Number(v.totalBallots) || 0) + 1 }, true);
+        return sendJson(res, 200, { success: true, message: `Đã ghi nhận phiếu: "${opt.label}".` });
+      }
+      if (action === 'toggle_status') {
+        if (!isMgr) return sendJson(res, 403, { error: 'Không có quyền.' });
+        setDoc(`meetings/${meetingId}/votes/${voteId}`, { status: nextStatus === 'open' ? 'open' : 'closed' }, true);
+        addAudit(ctx.user, 'VOTE_STATUS_CHANGED', 'meetings', meetingId, `${nextStatus === 'closed' ? 'Chốt' : 'Mở lại'} biểu quyết ${voteId}`);
+        return sendJson(res, 200, { success: true });
+      }
+      if (action === 'delete') {
+        if (!isMgr) return sendJson(res, 403, { error: 'Không có quyền.' });
+        deleteDoc(`meetings/${meetingId}/votes/${voteId}`);
+        addAudit(ctx.user, 'VOTE_DELETED', 'meetings', meetingId, `Xóa biểu quyết ${voteId}`);
+        return sendJson(res, 200, { success: true });
+      }
+      if (action === 'list_ballots') {
+        const v = getDoc(`meetings/${meetingId}/votes/${voteId}`);
+        if (!v) return sendJson(res, 404, { error: 'Không tìm thấy.' });
+        if (v.isSecret) return sendJson(res, 403, { error: 'Biểu quyết kín không hiển thị danh tính.' });
+        const ballots = listCollection(`meetings/${meetingId}/votes/${voteId}/ballots`).map(({ id, data }) => ({ id, ...data, votedAtMs: getMs(data.votedAt) }));
+        return sendJson(res, 200, { ballots });
+      }
+      return sendJson(res, 400, { error: 'Hành động không hợp lệ.' });
+    }
+
     // ===== PORTAL PIN & QR 30s & ATTENDANCE =====
     if (pathname === '/api/portal/verify-pin' && req.method === 'POST') {
       const { meetingId, pinCode } = await readJsonBody(req);
